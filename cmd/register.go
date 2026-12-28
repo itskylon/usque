@@ -1,7 +1,6 @@
 package cmd
 
 import (
-	"encoding/base64"
 	"fmt"
 	"log"
 
@@ -84,24 +83,11 @@ var registerCmd = &cobra.Command{
 			log.Fatalf("Failed to enroll key: %v", err)
 		}
 
-		log.Printf("Successful registration. Saving config...")
-
-		config.AppConfig = config.Config{
-			PrivateKey: base64.StdEncoding.EncodeToString(privKey),
-			// TODO: proper endpoint parsing in utils
-			// strip :0
-			EndpointV4: updatedAccountData.Config.Peers[0].Endpoint.V4[:len(updatedAccountData.Config.Peers[0].Endpoint.V4)-2],
-			// strip [ from beginning and ]:0 from end
-			EndpointV6:     updatedAccountData.Config.Peers[0].Endpoint.V6[1 : len(updatedAccountData.Config.Peers[0].Endpoint.V6)-3],
-			EndpointH2V4:   config.DefaultEndpointH2V4,
-			EndpointH2V6:   config.DefaultEndpointH2V6,
-			EndpointPubKey: updatedAccountData.Config.Peers[0].PublicKey,
-			ID:             updatedAccountData.ID,
-			AccessToken:    accountData.Token,
-			IPv4:           updatedAccountData.Config.Interface.Addresses.V4,
-			IPv6:           updatedAccountData.Config.Interface.Addresses.V6,
+		cfg, err := enrollmentConfig(updatedAccountData, privKey, accountData.Token, "")
+		if err != nil {
+			log.Fatalf("Failed to read enrollment: %v", err)
 		}
-
+		config.AppConfig = cfg
 		if err := config.AppConfig.SaveConfig(configPath); err != nil {
 			log.Fatalf("Failed to save config: %v", err)
 		}

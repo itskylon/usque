@@ -18,10 +18,12 @@ import (
 )
 
 var httpProxyCmd = &cobra.Command{
-	Use:   "http-proxy",
-	Short: "Expose Warp as an HTTP proxy with CONNECT support",
-	Long:  "Dual-stack HTTP proxy with CONNECT support. Doesn't require elevated privileges.",
-	Run: func(cmd *cobra.Command, args []string) {
+	Use:           "http-proxy",
+	Short:         "Expose Warp as an HTTP proxy with CONNECT support",
+	Long:          "Dual-stack HTTP proxy with CONNECT support. Doesn't require elevated privileges.",
+	SilenceUsage:  true,
+	SilenceErrors: true,
+	RunE: func(cmd *cobra.Command, args []string) (runErr error) {
 		if !config.ConfigLoaded {
 			cmd.Println("Config not loaded. Please register first.")
 			return
@@ -246,7 +248,14 @@ var httpProxyCmd = &cobra.Command{
 		}
 		defer func() { _ = tunDev.Close() }()
 
-		resolver := internal.GetProxyResolver(localDNS, systemDNS, tunNet, dnsAddrs, dnsTimeout)
+		dial, err := gatewayDial(cmd, dnsTimeout, !tunnelIPv4, !tunnelIPv6, tunNet.DialContext)
+		if err != nil {
+			return err
+		}
+		if dial == nil {
+			resolver := internal.GetProxyResolver(localDNS, systemDNS, tunNet, dnsAddrs, dnsTimeout)
+			dial = httpResolverDial(resolver, tunNet.DialContext)
+		}
 
 		go api.MaintainTunnel(context.Background(), api.MaintainTunnelConfig{
 			TLSConfig:         tlsConfig,
@@ -273,17 +282,15 @@ var httpProxyCmd = &cobra.Command{
 				}
 
 				if r.Method == http.MethodConnect {
-					handleHTTPSConnect(w, r, tunNet, resolver)
+					handleHTTPSConnect(w, r, dial)
 				} else {
-					handleHTTPProxy(w, r, tunNet, resolver)
+					handleHTTPProxy(w, r, dial)
 				}
 			}),
 		}
 
 		log.Printf("HTTP proxy listening on %s:%s\n", bindAddress, port)
-		if err := server.ListenAndServe(); err != nil {
-			cmd.Printf("Failed to start HTTP proxy: %v\n", err)
-		}
+		return server.ListenAndServe()
 	},
 }
 
@@ -300,35 +307,31 @@ func authenticate(r *http.Request, expectedAuth string) bool {
 	return authHeader == expectedAuth
 }
 
-// handleHTTPSConnect establishes a tunnel to the destination using the provided resolver.
-//
-// Parameters:
-//   - w: http.ResponseWriter - The response writer for the HTTP request.
-//   - r: *http.Request - The incoming HTTP request.
-//   - tunNet: *netstack.Net - The netstack network interface.
-//   - resolver: *net.Resolver - The DNS resolver to use for the tunnel.
-func handleHTTPSConnect(w http.ResponseWriter, r *http.Request, tunNet *netstack.Net, resolver *net.Resolver) {
-	ctx := r.Context()
+// httpResolverDial preserves the original first-address choice for non-Gateway lookups.
+func httpResolverDial(resolver *net.Resolver, raw proxyDial) proxyDial {
+	return func(ctx context.Context, network, addr string) (net.Conn, error) {
+		host, port, err := net.SplitHostPort(addr)
+		if err != nil {
+			return nil, fmt.Errorf("invalid address: %w", err)
+		}
+		ips, err := resolver.LookupIP(ctx, "ip", host)
+		if err != nil {
+			return nil, fmt.Errorf("DNS resolution failed for %s: %w", host, err)
+		}
+		if len(ips) == 0 {
+			return nil, fmt.Errorf("no DNS addresses for %s", host)
+		}
+		return raw(ctx, network, net.JoinHostPort(ips[0].String(), port))
+	}
+}
 
-	host, port, err := net.SplitHostPort(r.Host)
-	if err != nil {
+func handleHTTPSConnect(w http.ResponseWriter, r *http.Request, dial proxyDial) {
+	if _, _, err := net.SplitHostPort(r.Host); err != nil {
 		http.Error(w, "Invalid host", http.StatusBadRequest)
 		return
 	}
 
-	var destAddr string
-	if resolver != nil {
-		ips, err := resolver.LookupIP(ctx, "ip", host)
-		if err != nil || len(ips) == 0 {
-			http.Error(w, "DNS resolution failed", http.StatusServiceUnavailable)
-			return
-		}
-		destAddr = net.JoinHostPort(ips[0].String(), port)
-	} else {
-		destAddr = r.Host
-	}
-
-	destConn, err := tunNet.DialContext(ctx, "tcp", destAddr)
+	destConn, err := dial(r.Context(), "tcp", r.Host)
 	if err != nil {
 		http.Error(w, "Unable to connect to destination", http.StatusServiceUnavailable)
 		return
@@ -363,37 +366,9 @@ func handleHTTPSConnect(w http.ResponseWriter, r *http.Request, tunNet *netstack
 	_, _ = io.Copy(clientConn, destConn)
 }
 
-// handleHTTPProxy forwards HTTP proxy requests to the destination and relays responses back to the client using the provided resolver.
-//
-// Parameters:
-//   - w: http.ResponseWriter - The response writer for the HTTP request.
-//   - r: *http.Request - The incoming HTTP request.
-//   - tunNet: *netstack.Net - The netstack network interface.
-//   - resolver: *net.Resolver - The DNS resolver to use for the tunnel.
-func handleHTTPProxy(w http.ResponseWriter, r *http.Request, tunNet *netstack.Net, resolver *net.Resolver) {
-	client := &http.Client{
-		Transport: &http.Transport{
-			DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
-				host, port, err := net.SplitHostPort(addr)
-				if err != nil {
-					return nil, fmt.Errorf("invalid address: %w", err)
-				}
-
-				var dialAddr string
-				if resolver != nil {
-					ips, err := resolver.LookupIP(ctx, "ip", host)
-					if err != nil || len(ips) == 0 {
-						return nil, fmt.Errorf("DNS resolution failed for %s: %w", host, err)
-					}
-					dialAddr = net.JoinHostPort(ips[0].String(), port)
-				} else {
-					dialAddr = addr
-				}
-
-				return tunNet.DialContext(ctx, network, dialAddr)
-			},
-		},
-	}
+func handleHTTPProxy(w http.ResponseWriter, r *http.Request, dial proxyDial) {
+	client := &http.Client{Transport: &http.Transport{DialContext: dial}}
+	defer client.CloseIdleConnections()
 
 	req, err := http.NewRequestWithContext(r.Context(), r.Method, r.URL.String(), r.Body)
 	if err != nil {
@@ -433,8 +408,8 @@ func init() {
 	httpProxyCmd.Flags().StringP("username", "u", "", "Username for proxy authentication (specify both username and password to enable)")
 	httpProxyCmd.Flags().StringP("password", "w", "", "Password for proxy authentication (specify both username and password to enable)")
 	httpProxyCmd.Flags().IntP("connect-port", "P", 443, "Used port for MASQUE connection")
-	httpProxyCmd.Flags().StringArrayP("dns", "d", []string{"9.9.9.9", "149.112.112.112", "2620:fe::fe", "2620:fe::9"}, "DNS servers for the tunnel stack; with -l also used for proxy name lookups (unless --system-dns)")
-	httpProxyCmd.Flags().DurationP("dns-timeout", "t", 2*time.Second, "Timeout for DNS queries")
+	httpProxyCmd.Flags().StringArrayP("dns", "d", []string{"9.9.9.9", "149.112.112.112", "2620:fe::fe", "2620:fe::9"}, "DNS servers for the tunnel stack and -l lookups. Explicit -d overrides automatic Zero Trust Gateway DNS")
+	httpProxyCmd.Flags().DurationP("dns-timeout", "t", 2*time.Second, "DNS query timeout (automatic Zero Trust Gateway DNS defaults to 6s)")
 	httpProxyCmd.Flags().BoolP("ipv6", "6", false, "Use IPv6 for MASQUE connection")
 	httpProxyCmd.Flags().BoolP("no-tunnel-ipv4", "F", false, "Disable IPv4 inside the MASQUE tunnel")
 	httpProxyCmd.Flags().BoolP("no-tunnel-ipv6", "S", false, "Disable IPv6 inside the MASQUE tunnel")
@@ -446,7 +421,7 @@ func init() {
 	httpProxyCmd.Flags().Bool("always-reconnect", false, "Always reconnect after tunnel loss, even when idle")
 	httpProxyCmd.Flags().Bool("http2", false, "Use HTTP/2 over TCP+TLS instead of HTTP/3 over QUIC."+config.EndpointHelpSuffixH2)
 	httpProxyCmd.Flags().Bool("insecure", false, "Disable endpoint certificate pinning and trust any certificate")
-	httpProxyCmd.Flags().BoolP("local-dns", "l", false, "Do not send proxy DNS through the tunnel; use -d over the host instead. Add --system-dns to use the OS resolver instead of -d")
+	httpProxyCmd.Flags().BoolP("local-dns", "l", false, "Resolve on the host using -d or --system-dns. Explicit -l overrides automatic Zero Trust Gateway DNS")
 	httpProxyCmd.Flags().Bool("system-dns", false, "With -l, resolve names via the OS (e.g. /etc/resolv.conf) instead of -d")
 	httpProxyCmd.Flags().String("on-connect", "", "Path to an executable to run after each successful tunnel connect (no args; context via USQUE_* env vars)")
 	httpProxyCmd.Flags().String("on-disconnect", "", "Path to an executable to run after each tunnel disconnect (no args; context via USQUE_* env vars)")

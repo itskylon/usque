@@ -116,7 +116,7 @@ Flags:
 Use "usque [command] --help" for more information about a command.
 ```
 
-Before doing anything, you need to *register*.
+On macOS, use [browser login](#zerotrust-support) for a Zero Trust organization. For a personal WARP account, follow the registration steps below.
 
 ### Registration
 
@@ -132,9 +132,7 @@ $ ./usque register
 > If you want to specify a name for the device, you may do so by specifying `-n <device-name>`.
 
 > [!TIP]
-> If you want to register with ZeroTrust, you need to obtain the team token and do so by specifying `--jwt <team-token>`.
-> 1. Visit `https://<team-domain>/warp` and complete the authentication process.
-> 2. Obtain the team token from the success page's source code, or execute the following command in the browser console: `console.log(document.querySelector("meta[http-equiv='refresh']").content.split("=")[2])`.
+> On macOS, use `./usque login <team>` to sign in to Zero Trust. The manual `register --jwt` option is still available. Keep tokens out of shell history and logs.
 
 If you didn't get rate-limited or any other error, you should see a `Successful registration` message and a working config. In case of certain issues such as rate limiting, you may need to wait a bit and try again.
 
@@ -492,9 +490,25 @@ Example config:
 
 ## ZeroTrust support
 
-In my view ZeroTrust is Cloudflare's enterprise version of WARP. Explaining this in depth would be beyond the scope of this README.
+### Browser login on macOS
 
-While the tool won't be able to log you in to ZeroTrust *(as SSO is required for login there)* practice shows that you can get connection working if you really want to. For that you need to run `./usque register --jwt <jwt>` or put together a config file manually. If you choose to put together a config file manually, I suggest using the `register` command to obtain a personal WARP config. Keep all fields unchanged except for `access_token` and `id`. As for how to obtain these, be creative. For example both of these can be carved out from `/var/lib/cloudflare-warp/reg.json` if using the official WARP client on Linux. Or existing device IDs are listed in the ZeroTrust dashboard. Once these are in place, you can use the `enroll` command to refresh the config with the new data. You will see that the `license` field is empty. This is normal. ZeroTrust doesn't use licenses *(to my knowledge)*.
+Use a local desktop terminal with Xcode Command Line Tools installed. Replace `acme` with the team name from `acme.cloudflareaccess.com`.
+
+```shell
+./usque login acme
+./usque -c config-acme.json account info
+./usque -c config-acme.json socks -b 127.0.0.1 -p 11088
+```
+
+1. Review the terms in the terminal. Enter `y` to start a new device enrollment.
+2. Complete your organization's sign-in in the browser window opened by Usque. Allow the browser to return to the sign-in session if asked. Close the Usque Login window to cancel. The session times out after five minutes.
+3. Wait for `Zero Trust organization verified` in the terminal. A browser success page alone does not confirm enrollment. The proxy starts only when you run the last command.
+
+The Go binary builds a temporary macOS AuthenticationServices helper with the system Swift compiler. It needs no Cloudflare One Client, global URL handler or manual token entry. Usque checks the callback and organization, enrolls the MASQUE key, and creates a private (0600) configuration in the current directory. The browser assertion is never saved. The configuration contains device credentials and must be kept private.
+
+This profile also selects [automatic Gateway DNS](#dns) when you start a proxy. Existing browser login profiles work without a new enrollment.
+
+Use `-c` to select this file for each subsequent command. The original `config.json` is unchanged. Login will not overwrite an existing file. To enroll another device, specify a new path with `./usque login acme -c config-acme-2.json`. This unofficial login flow depends on Cloudflare's enrollment API and your organization's device policy.
 
 Warp to warp communication is supported by all modes of this tool if you have it [correctly set up](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/private-net/warp-to-warp/). Proxies and tunnels can reach services exposed on other devices and [port forwarding](#port-forwarding-mode-for-advanced-users-cross-platform) can be used to forward ports to and from the WARP network.
 
@@ -508,7 +522,7 @@ Warp to warp communication is supported by all modes of this tool if you have it
 > **You must reconnect after making changes for them to take effect.**
 
 > [!NOTE]
-> **You should probably set SNI to `zt-masque.cloudflareclient.com`** by specifying `-s zt-masque.cloudflareclient.com` when using any mode that involves tunnel connection. The default `consumer-masque.cloudflareclient.com` also works, but discouraged.
+> Browser-created profiles automatically select the Zero Trust server name for CONNECT-IP and L4. For older Zero Trust profiles, supply `-s zt-masque.cloudflareclient.com` to CONNECT-IP commands.
 
 ## Performance
 
@@ -535,7 +549,13 @@ Refer to the [quic-go documentation](https://github.com/quic-go/quic-go/wiki/UDP
 
 #### DNS
 
-By default all modes except for the native tunnel mode will use [Quad9](https://quad9.net/) to resolve DNS traffic. While this seems to be an odd choice for a Cloudflare client, I prefer them over `1.1.1.1` because of their privacy claims. I believe it's a decent default. However `1.1.1.1` has better performance usually. You are free to change the DNS server used by the tool by specifying the `-d` flag.
+Profiles with a verified Zero Trust organization use Cloudflare Gateway DNS by default in `socks`, `http-proxy`, `l4-socks` and `l4-http-proxy`. At each proxy start, Usque verifies the current device and organization and reads the Gateway name and resolver addresses from the device policy. Restart the proxy to pick up policy changes. No resolver address is saved to the profile or applied to the OS.
+
+DNS over HTTPS runs through WARP. Gateway queries default to a six-second timeout to allow for cold tunnel startup. Use `--dns-timeout` to override it. Usque connects to the policy addresses while verifying the Gateway hostname over TLS. If the policy supplies only a name, the tunnel bootstraps that name. A missing or invalid policy prevents proxy startup. Failed lookups never retry the target on a public or system resolver.
+
+Pass the hostname to the proxy, e.g. `curl --proxy socks5h://127.0.0.1:11088 https://example.com/`. An IP address already resolved by the client is forwarded unchanged.
+
+Personal profiles and older profiles without an organization retain the existing [Quad9](https://quad9.net/) defaults. Explicit `-d` or `-l` selects manual DNS instead of automatic Gateway DNS. With local lookups, `--system-dns` uses the OS resolver. Local lookups are the default for personal L4 profiles.
 
 For example:
 
@@ -556,7 +576,6 @@ As a starting point, you can reach out to the [`api/`](api/) package. For exampl
 - **remote end disconnects**: If you are inactive for a while, the remote end might disconnect you with a `H3_NO_ERROR` error. Similar behavior was observed earlier on their well studied `WireGuard` implementation where too long open connections with not significant network activity were disconnected. The official apps just reconnect once that happens, therefore I implemented a similar behavior. Therefore if you see disconnects, don't worry, it's probably just the remote end. The tool will reconnect automatically once you generate some outgoing traffic.
 - **interaction with the Cloudflare API is limited**: This one is also intended. The tool's primary focus is MASQUE. If you want better support, I suggest the official client or [wgcf](https://github.com/ViRb3/wgcf).
 - **no support for WireGuard**: This is a MASQUE client. If you want WireGuard, use the official client or [wgcf](https://github.com/ViRb3/wgcf).
-- **no support for DoH etc.**: Yeah, the official clients expose a lot of extra DNS related features. I wanted to keep this lightweight. Those will probably not be supported by me. If you want, you are free to use 3rd party DoH clients and configure them to use the tunnel interface. DNS over Warp should already be working on all modes except for the native tunnel mode as all DNS queries made inside the tunnel will go through the tunnel (unless you use the `-l` flag).
 - **slow initial speeds**: You may experience slow speeds when opening a new connection that can gradually increase by time. This is due to the `reno` congestion control algorithm used by `quic-go`. It is not the most performant one out there, especially not for high latency environments. We have to wait for support for different congestion control algorithms and see how they compare. For instance there is an open issue for [BBR](https://github.com/quic-go/quic-go/issues/4565).
 - **native tunnels only support Linux**: This is due to the fact that we depend on the `TUN` device. While that exists on Android, without root it's hard to use in its current form. Windows support would be feasible, but I don't have experience with the Windows APIs regarding how to assign IP addresses to network interfaces. BSD and macOS support is uncertain. All these platforms are unsupported for now, because I don't have the means to test them and I am not willing to share untested code. PRs are welcome.
 

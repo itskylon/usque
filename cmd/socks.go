@@ -16,10 +16,12 @@ import (
 )
 
 var socksCmd = &cobra.Command{
-	Use:   "socks",
-	Short: "Expose Warp as a SOCKS5 proxy",
-	Long:  "Dual-stack SOCKS5 proxy with optional authentication. Doesn't require elevated privileges.",
-	Run: func(cmd *cobra.Command, args []string) {
+	Use:           "socks",
+	Short:         "Expose Warp as a SOCKS5 proxy",
+	Long:          "Dual-stack SOCKS5 proxy with optional authentication. Doesn't require elevated privileges.",
+	SilenceUsage:  true,
+	SilenceErrors: true,
+	RunE: func(cmd *cobra.Command, args []string) (runErr error) {
 		if !config.ConfigLoaded {
 			cmd.Println("Config not loaded. Please register first.")
 			return
@@ -248,6 +250,11 @@ var socksCmd = &cobra.Command{
 		}
 		defer func() { _ = tunDev.Close() }()
 
+		dial, err := gatewayDial(cmd, dnsTimeout, !tunnelIPv4, !tunnelIPv6, tunNet.DialContext)
+		if err != nil {
+			return err
+		}
+
 		go api.MaintainTunnel(context.Background(), api.MaintainTunnelConfig{
 			TLSConfig:         tlsConfig,
 			KeepalivePeriod:   keepalivePeriod,
@@ -278,6 +285,8 @@ var socksCmd = &cobra.Command{
 			Password:   password,
 			Resolver:   resolver,
 			TunNet:     tunNet,
+			DialTCP:    dial,
+			DialUDP:    dial,
 			UDPTimeout: udpTimeout,
 			Logger:     log.New(internal.NewTZStampWriter(os.Stderr), "socks5: ", 0),
 		})
@@ -287,10 +296,7 @@ var socksCmd = &cobra.Command{
 		}
 
 		log.Printf("SOCKS proxy listening on %s:%s", bindAddress, port)
-		if err := server.Start(); err != nil {
-			cmd.Printf("Failed to start SOCKS proxy: %v\n", err)
-			return
-		}
+		return server.Start()
 	},
 }
 
@@ -300,8 +306,8 @@ func init() {
 	socksCmd.Flags().StringP("username", "u", "", "Username for proxy authentication (specify both username and password to enable)")
 	socksCmd.Flags().StringP("password", "w", "", "Password for proxy authentication (specify both username and password to enable)")
 	socksCmd.Flags().IntP("connect-port", "P", 443, "Used port for MASQUE connection")
-	socksCmd.Flags().StringArrayP("dns", "d", []string{"9.9.9.9", "149.112.112.112", "2620:fe::fe", "2620:fe::9"}, "DNS servers for the tunnel stack; with -l also used for SOCKS name lookups (unless --system-dns)")
-	socksCmd.Flags().DurationP("dns-timeout", "t", 2*time.Second, "Timeout for DNS queries")
+	socksCmd.Flags().StringArrayP("dns", "d", []string{"9.9.9.9", "149.112.112.112", "2620:fe::fe", "2620:fe::9"}, "DNS servers for the tunnel stack and -l lookups. Explicit -d overrides automatic Zero Trust Gateway DNS")
+	socksCmd.Flags().DurationP("dns-timeout", "t", 2*time.Second, "DNS query timeout (automatic Zero Trust Gateway DNS defaults to 6s)")
 	socksCmd.Flags().BoolP("ipv6", "6", false, "Use IPv6 for MASQUE connection")
 	socksCmd.Flags().BoolP("no-tunnel-ipv4", "F", false, "Disable IPv4 inside the MASQUE tunnel")
 	socksCmd.Flags().BoolP("no-tunnel-ipv6", "S", false, "Disable IPv6 inside the MASQUE tunnel")
@@ -314,7 +320,7 @@ func init() {
 	socksCmd.Flags().Bool("always-reconnect", false, "Always reconnect after tunnel loss, even when idle")
 	socksCmd.Flags().Bool("http2", false, "Use HTTP/2 over TCP+TLS instead of HTTP/3 over QUIC."+config.EndpointHelpSuffixH2)
 	socksCmd.Flags().Bool("insecure", false, "Disable endpoint certificate pinning and trust any certificate")
-	socksCmd.Flags().BoolP("local-dns", "l", false, "Do not send proxy DNS through the tunnel; use -d over the host instead. Add --system-dns to use the OS resolver instead of -d")
+	socksCmd.Flags().BoolP("local-dns", "l", false, "Resolve on the host using -d or --system-dns. Explicit -l overrides automatic Zero Trust Gateway DNS")
 	socksCmd.Flags().Bool("system-dns", false, "With -l, resolve names via the OS (e.g. /etc/resolv.conf) instead of -d")
 	socksCmd.Flags().String("on-connect", "", "Path to an executable to run after each successful tunnel connect (no args; context via USQUE_* env vars)")
 	socksCmd.Flags().String("on-disconnect", "", "Path to an executable to run after each tunnel disconnect (no args; context via USQUE_* env vars)")

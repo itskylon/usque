@@ -190,6 +190,14 @@ func (p *L4Proxy) dial(ctx context.Context, target string) (*l4TCPConn, error) {
 		}
 	}
 
+	// Opening the stream only covers the first part of CONNECT. Bound the
+	// response wait as well so a stalled resolver cannot starve later IPs.
+	if deadline, ok := ctx.Deadline(); ok {
+		if err := stream.SetDeadline(deadline); err != nil {
+			_ = stream.Close()
+			return nil, err
+		}
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodConnect, "https://"+target, nil)
 	if err != nil {
 		_ = stream.Close()
@@ -202,12 +210,17 @@ func (p *L4Proxy) dial(ctx context.Context, target string) (*l4TCPConn, error) {
 	}
 	response, err := stream.ReadResponse()
 	if err != nil {
+		stream.CancelRead(quic.StreamErrorCode(http3.ErrCodeRequestCanceled))
 		_ = stream.Close()
 		return nil, err
 	}
 	if response.StatusCode < 200 || response.StatusCode > 299 {
 		_ = stream.Close()
 		return nil, fmt.Errorf("CONNECT rejected with status %d", response.StatusCode)
+	}
+	if err := stream.SetDeadline(time.Time{}); err != nil {
+		_ = stream.Close()
+		return nil, err
 	}
 	return &l4TCPConn{stream: stream, local: h3Client.udpConn.LocalAddr(), remote: l4Addr(target)}, nil
 }

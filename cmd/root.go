@@ -21,7 +21,13 @@ var rootCmd = &cobra.Command{
 		if configPath != "" {
 			if err := config.LoadConfig(configPath); err != nil {
 				log.Printf("Config file not found: %v", err)
-				log.Printf("You may only use the register command to generate one.")
+				log.Printf("Use register for a personal account or login <team> on macOS for Zero Trust.")
+				return
+			}
+			if flag := cmd.Flags().Lookup("sni-address"); config.AppConfig.Organization != "" && flag != nil && !flag.Changed {
+				if err := cmd.Flags().Set("sni-address", internal.ZeroTierSNI); err != nil {
+					log.Fatalf("Failed to set Zero Trust SNI: %v", err)
+				}
 			}
 		}
 	},

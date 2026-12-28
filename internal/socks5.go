@@ -24,6 +24,7 @@ type SOCKS5Config struct {
 	Resolver   *TunnelDNSResolver
 	TunNet     *netstack.Net
 	DialTCP    func(ctx context.Context, network, address string) (net.Conn, error)
+	DialUDP    func(ctx context.Context, network, address string) (net.Conn, error)
 	TCPOnly    bool
 	TCPTimeout time.Duration // 0 = no deadline on TCP CONNECT relay
 	UDPTimeout time.Duration // 0 = no deadline on remote UDP reads
@@ -37,7 +38,7 @@ type SOCKS5Server struct {
 }
 
 func NewSOCKS5Server(cfg SOCKS5Config) (*SOCKS5Server, error) {
-	if cfg.DialTCP == nil {
+	if cfg.DialTCP == nil || (!cfg.TCPOnly && cfg.DialUDP == nil) {
 		if cfg.Resolver == nil {
 			return nil, errors.New("socks5: Resolver is required")
 		}
@@ -257,8 +258,12 @@ func (s *SOCKS5Server) dialTCP(network, _, raddr string) (net.Conn, error) {
 }
 
 func (s *SOCKS5Server) dialUDP(network, laddr, raddr string) (net.Conn, error) {
-	if s.cfg.Resolver.TunNet != nil {
-		c, err := s.cfg.TunNet.DialContext(context.Background(), network, raddr)
+	if s.cfg.DialUDP != nil || s.cfg.Resolver.TunNet != nil {
+		dial := s.cfg.DialUDP
+		if dial == nil {
+			dial = s.cfg.TunNet.DialContext
+		}
+		c, err := dial(context.Background(), network, raddr)
 		if err != nil {
 			if strings.Contains(err.Error(), "port is in use") {
 				return nil, &net.AddrError{Err: "address already in use", Addr: laddr}

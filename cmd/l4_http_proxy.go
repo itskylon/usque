@@ -1,7 +1,6 @@
 package cmd
 
 import (
-	"context"
 	"fmt"
 	"io"
 	"log"
@@ -15,14 +14,15 @@ import (
 )
 
 var l4HTTPProxyCmd = &cobra.Command{
-	Use:   "l4-http-proxy",
-	Short: "Expose Warp as an L4 TCP-only HTTP proxy with CONNECT support",
-	Long:  "TCP-only HTTP proxy using direct HTTP/3 CONNECT streams. Doesn't require elevated privileges.",
-	Run: func(cmd *cobra.Command, args []string) {
-		opts, proxy, err := buildL4Proxy(cmd, "l4-http-proxy")
+	Use:           "l4-http-proxy",
+	Short:         "Expose Warp as an L4 TCP-only HTTP proxy with CONNECT support",
+	Long:          "TCP-only HTTP proxy using direct HTTP/3 CONNECT streams. Doesn't require elevated privileges.",
+	SilenceUsage:  true,
+	SilenceErrors: true,
+	RunE: func(cmd *cobra.Command, args []string) error {
+		opts, dial, err := buildL4Proxy(cmd, "l4-http-proxy")
 		if err != nil {
-			cmd.Println(err)
-			return
+			return err
 		}
 
 		var authHeader string
@@ -39,28 +39,26 @@ var l4HTTPProxyCmd = &cobra.Command{
 					return
 				}
 				if r.Method == http.MethodConnect {
-					handleL4HTTPConnect(w, r, proxy)
+					handleL4HTTPConnect(w, r, dial)
 					return
 				}
-				handleL4HTTPForward(w, r, proxy)
+				handleL4HTTPForward(w, r, dial)
 			}),
 		}
 
 		log.Printf("L4 HTTP proxy listening on %s", server.Addr)
-		if err := server.ListenAndServe(); err != nil {
-			cmd.Printf("Failed to start HTTP proxy: %v\n", err)
-		}
+		return server.ListenAndServe()
 	},
 }
 
-func handleL4HTTPConnect(w http.ResponseWriter, r *http.Request, proxy *api.L4Proxy) {
+func handleL4HTTPConnect(w http.ResponseWriter, r *http.Request, dial proxyDial) {
 	target, err := authorityWithPort(r.Host, "443")
 	if err != nil {
 		http.Error(w, "Invalid host", http.StatusBadRequest)
 		return
 	}
 
-	destConn, err := proxy.DialContext(r.Context(), target)
+	destConn, err := dial(r.Context(), "tcp", target)
 	if err != nil {
 		log.Printf("l4 http proxy: connect %s failed: %v", target, err)
 		http.Error(w, "Unable to connect to destination", http.StatusServiceUnavailable)
@@ -87,16 +85,8 @@ func handleL4HTTPConnect(w http.ResponseWriter, r *http.Request, proxy *api.L4Pr
 	api.RelayTCP(clientConn, destConn)
 }
 
-func handleL4HTTPForward(w http.ResponseWriter, r *http.Request, proxy *api.L4Proxy) {
-	transport := &http.Transport{
-		Proxy: nil,
-		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
-			if network != "tcp" && network != "tcp4" && network != "tcp6" {
-				return nil, fmt.Errorf("unsupported network %s", network)
-			}
-			return proxy.DialContext(ctx, addr)
-		},
-	}
+func handleL4HTTPForward(w http.ResponseWriter, r *http.Request, dial proxyDial) {
+	transport := &http.Transport{DialContext: dial}
 	defer transport.CloseIdleConnections()
 
 	req := r.Clone(r.Context())

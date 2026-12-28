@@ -12,6 +12,8 @@ import (
 
 // Config represents the application configuration structure, containing essential details such as keys, endpoints, and access tokens.
 type Config struct {
+	Organization string `json:"organization,omitempty"` // Verified Zero Trust team for browser logins
+
 	PrivateKey     string `json:"private_key"`      // Base64-encoded ECDSA private key
 	EndpointV4     string `json:"endpoint_v4"`      // IPv4 address of the endpoint
 	EndpointV6     string `json:"endpoint_v6"`      // IPv6 address of the endpoint
@@ -45,10 +47,12 @@ func LoadConfig(configPath string) error {
 	defer func() { _ = file.Close() }()
 
 	decoder := json.NewDecoder(file)
-	if err := decoder.Decode(&AppConfig); err != nil {
+	var cfg Config
+	if err := decoder.Decode(&cfg); err != nil {
 		return fmt.Errorf("failed to decode config file: %v", err)
 	}
 
+	AppConfig = cfg
 	ConfigLoaded = true
 
 	return nil
@@ -101,8 +105,8 @@ func (*Config) GetEcPrivateKey() (*ecdsa.PrivateKey, error) {
 // Returns:
 //   - *ecdsa.PublicKey: The parsed ECDSA public key.
 //   - error: An error if decoding or parsing the public key fails.
-func (*Config) GetEcEndpointPublicKey() (*ecdsa.PublicKey, error) {
-	endpointPubKeyB64, _ := pem.Decode([]byte(AppConfig.EndpointPubKey))
+func (cfg *Config) GetEcEndpointPublicKey() (*ecdsa.PublicKey, error) {
+	endpointPubKeyB64, _ := pem.Decode([]byte(cfg.EndpointPubKey))
 	if endpointPubKeyB64 == nil {
 		return nil, fmt.Errorf("failed to decode endpoint public key")
 	}

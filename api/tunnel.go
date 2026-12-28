@@ -211,6 +211,32 @@ func sleepCtx(ctx context.Context, d time.Duration) error {
 	}
 }
 
+// A netstack ICMP handler can wait on a TCP sender that is itself blocked
+// writing to the unbuffered TUN queue. Never inject that feedback from the
+// only goroutine that drains the queue. Bound pending feedback under load.
+func netstackFeedback(ctx context.Context, wg *sync.WaitGroup, device TunnelDevice, failures chan<- error) func([]byte) {
+	queue := make(chan []byte, 8)
+	wg.Go(func() {
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case packet := <-queue:
+				if err := device.WritePacket(packet); err != nil {
+					failures <- fmt.Errorf("failed to write ICMP to TUN device: %w", err)
+					return
+				}
+			}
+		}
+	})
+	return func(packet []byte) {
+		select {
+		case queue <- packet:
+		default: // ICMP is best-effort. Blocking here would reintroduce the deadlock.
+		}
+	}
+}
+
 // MaintainTunnel continuously connects to the MASQUE server, then starts two
 // forwarding goroutines: one forwarding from the device to the IP connection (and handling
 // any ICMP reply), and the other forwarding from the IP connection to the device.
@@ -302,11 +328,15 @@ func MaintainTunnel(ctx context.Context, cfg MaintainTunnelConfig) {
 			RunHook(cfg.OnConnect, env)
 		}
 
-		errChan := make(chan error, 2)
+		errChan := make(chan error, 3)
 		pumpCtx, cancelPumps := context.WithCancel(ctx)
 		var wg sync.WaitGroup
 		var readMu sync.Mutex
 
+		var sendFeedback func([]byte)
+		if _, ok := cfg.Device.(*NetstackAdapter); ok {
+			sendFeedback = netstackFeedback(pumpCtx, &wg, cfg.Device, errChan)
+		}
 		wg.Add(2)
 
 		go func() {
@@ -341,6 +371,10 @@ func MaintainTunnel(ctx context.Context, cfg MaintainTunnelConfig) {
 				packetBufferPool.Put(buf)
 
 				if len(icmp) > 0 {
+					if sendFeedback != nil {
+						sendFeedback(icmp)
+						continue
+					}
 					if err := cfg.Device.WritePacket(icmp); err != nil {
 						if errors.As(err, new(*connectip.CloseError)) {
 							errChan <- fmt.Errorf("connection closed while writing ICMP to TUN device: %w", err)

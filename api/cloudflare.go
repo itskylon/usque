@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -68,49 +69,7 @@ func Register(model, locale, jwt string, acceptTos bool) (*models.AccountData, e
 		Locale:    locale,
 	}
 
-	jsonData, err := json.Marshal(data)
-	if err != nil {
-		return nil, fmt.Errorf("failed to marshal json: %v", err)
-	}
-
-	req, err := http.NewRequest("POST", internal.ApiUrl+"/"+internal.ApiVersion+"/reg", bytes.NewBuffer(jsonData))
-	if err != nil {
-		return nil, fmt.Errorf("failed to create request: %v", err)
-	}
-
-	for k, v := range internal.Headers {
-		req.Header.Set(k, v)
-	}
-
-	if jwt != "" {
-		req.Header.Set("CF-Access-Jwt-Assertion", jwt)
-	}
-
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("failed to send request: %v", err)
-	}
-	defer func() { _ = resp.Body.Close() }()
-
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return nil, fmt.Errorf("failed to read response body: %v", err)
-	}
-
-	if resp.StatusCode != http.StatusOK {
-		var apiErr models.APIError
-		if err := json.Unmarshal(body, &apiErr); err != nil {
-			return nil, fmt.Errorf("failed to parse error response: %v", err)
-		}
-		return nil, &apiErr
-	}
-
-	var accountData models.AccountData
-	if err := json.Unmarshal(body, &accountData); err != nil {
-		return nil, fmt.Errorf("failed to decode response: %v", err)
-	}
-
-	return &accountData, nil
+	return registrationClient{}.request(context.Background(), http.MethodPost, "", jwt, data)
 }
 
 // EnrollKey updates an existing user account with a new MASQUE public key.
@@ -134,56 +93,16 @@ func Register(model, locale, jwt string, acceptTos bool) (*models.AccountData, e
 //	    log.Fatalf("Key enrollment failed: %v", err)
 //	}
 func EnrollKey(deviceId string, deviceToken string, pubKey []byte, deviceName string) (*models.AccountData, error) {
-	deviceUpdate := models.DeviceUpdate{
+	return registrationClient{}.request(context.Background(), http.MethodPatch, deviceId, deviceToken, enrollment(pubKey, deviceName))
+}
+
+func enrollment(pubKey []byte, name string) models.DeviceUpdate {
+	return models.DeviceUpdate{
 		Key:     base64.StdEncoding.EncodeToString(pubKey),
 		KeyType: internal.KeyTypeMasque,
 		TunType: internal.TunTypeMasque,
+		Name:    name,
 	}
-
-	if deviceName != "" {
-		deviceUpdate.Name = deviceName
-	}
-
-	jsonData, err := json.Marshal(deviceUpdate)
-	if err != nil {
-		return nil, fmt.Errorf("failed to marshal json: %v", err)
-	}
-
-	req, err := http.NewRequest("PATCH", internal.ApiUrl+"/"+internal.ApiVersion+"/reg/"+deviceId, bytes.NewBuffer(jsonData))
-	if err != nil {
-		return nil, fmt.Errorf("failed to create request: %v", err)
-	}
-
-	for k, v := range internal.Headers {
-		req.Header.Set(k, v)
-	}
-	req.Header.Set("Authorization", "Bearer "+deviceToken)
-
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("failed to send request: %v", err)
-	}
-	defer func() { _ = resp.Body.Close() }()
-
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return nil, fmt.Errorf("failed to read response body: %v", err)
-	}
-
-	if resp.StatusCode != http.StatusOK {
-		var apiErr models.APIError
-		if err := json.Unmarshal(body, &apiErr); err != nil {
-			return nil, fmt.Errorf("failed to parse error response: %v", err)
-		}
-		return nil, &apiErr
-	}
-
-	var accountData models.AccountData
-	if err := json.Unmarshal(body, &accountData); err != nil {
-		return nil, fmt.Errorf("failed to decode response: %v", err)
-	}
-
-	return &accountData, nil
 }
 
 // GetAccount retrieves the account information associated with the device.
@@ -199,7 +118,7 @@ func EnrollKey(deviceId string, deviceToken string, pubKey []byte, deviceName st
 //   - *models.Account: The account information including license key and account status
 //   - error:           An error if the request fails or account is not found
 func GetAccount(deviceId string, deviceToken string) (*models.Account, error) {
-	req, err := http.NewRequest(http.MethodGet, internal.ApiUrl+"/"+internal.ApiVersion+"/reg/"+deviceId+"/account", nil)
+	req, err := newRegistrationRequest(context.Background(), http.MethodGet, deviceId, "/account", nil)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create request: %v", err)
 	}
@@ -258,7 +177,7 @@ func UpdateLicenceKey(deviceId string, deviceToken string, licenceKey string) er
 		return fmt.Errorf("failed to marshal json: %v", err)
 	}
 
-	req, err := http.NewRequest(http.MethodPut, internal.ApiUrl+"/"+internal.ApiVersion+"/reg/"+deviceId+"/account", bytes.NewBuffer(jsonData))
+	req, err := newRegistrationRequest(context.Background(), http.MethodPut, deviceId, "/account", bytes.NewBuffer(jsonData))
 	if err != nil {
 		return fmt.Errorf("failed to create request: %v", err)
 	}
@@ -299,7 +218,7 @@ func UpdateLicenceKey(deviceId string, deviceToken string, licenceKey string) er
 // Returns:
 //   - error: An error if the removal fails
 func DeleteLicenceKey(deviceId string, deviceToken string) error {
-	req, err := http.NewRequest(http.MethodDelete, internal.ApiUrl+"/"+internal.ApiVersion+"/reg/"+deviceId+"/account", nil)
+	req, err := newRegistrationRequest(context.Background(), http.MethodDelete, deviceId, "/account", nil)
 	if err != nil {
 		return fmt.Errorf("failed to create request: %v", err)
 	}
@@ -339,7 +258,7 @@ func DeleteLicenceKey(deviceId string, deviceToken string) error {
 //   - *models.Devices: A list of devices associated with the license key
 //   - error:           An error if the request fails
 func GetDevices(deviceId string, deviceToken string) (*models.Devices, error) {
-	req, err := http.NewRequest(http.MethodGet, internal.ApiUrl+"/"+internal.ApiVersion+"/reg/"+deviceId+"/account/devices", nil)
+	req, err := newRegistrationRequest(context.Background(), http.MethodGet, deviceId, "/account/devices", nil)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create request: %v", err)
 	}

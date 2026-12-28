@@ -1,7 +1,6 @@
 package cmd
 
 import (
-	"context"
 	"log"
 	"net"
 
@@ -10,14 +9,15 @@ import (
 )
 
 var l4SocksCmd = &cobra.Command{
-	Use:   "l4-socks",
-	Short: "Expose Warp as an L4 TCP-only SOCKS5 proxy",
-	Long:  "TCP-only SOCKS5 proxy using direct HTTP/3 CONNECT streams. Doesn't require elevated privileges.",
-	Run: func(cmd *cobra.Command, args []string) {
-		opts, proxy, err := buildL4Proxy(cmd, "l4-socks")
+	Use:           "l4-socks",
+	Short:         "Expose Warp as an L4 TCP-only SOCKS5 proxy",
+	Long:          "TCP-only SOCKS5 proxy using direct HTTP/3 CONNECT streams. Doesn't require elevated privileges.",
+	SilenceUsage:  true,
+	SilenceErrors: true,
+	RunE: func(cmd *cobra.Command, args []string) error {
+		opts, dial, err := buildL4Proxy(cmd, "l4-socks")
 		if err != nil {
-			cmd.Println(err)
-			return
+			return err
 		}
 
 		addr := net.JoinHostPort(opts.bind, opts.port)
@@ -25,21 +25,16 @@ var l4SocksCmd = &cobra.Command{
 			Addr:     addr,
 			Username: opts.username,
 			Password: opts.password,
-			DialTCP: func(ctx context.Context, network, address string) (net.Conn, error) {
-				return proxy.DialContext(ctx, address)
-			},
-			TCPOnly: true,
-			Logger:  log.Default(),
+			DialTCP:  dial,
+			TCPOnly:  true,
+			Logger:   log.Default(),
 		})
 		if err != nil {
-			cmd.Printf("Failed to create SOCKS proxy: %v\n", err)
-			return
+			return err
 		}
 
 		log.Printf("L4 SOCKS proxy listening on %s", addr)
-		if err := server.Start(); err != nil {
-			cmd.Printf("Failed to start SOCKS proxy: %v\n", err)
-		}
+		return server.Start()
 	},
 }
 

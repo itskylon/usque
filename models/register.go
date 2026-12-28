@@ -1,6 +1,7 @@
 package models
 
 type Registration struct {
+	Type      string `json:"type,omitempty"`
 	Key       string `json:"key"`
 	InstallID string `json:"install_id"`
 	FcmToken  string `json:"fcm_token"`
@@ -97,8 +98,12 @@ type Peer struct {
 }
 
 type Policy struct {
-	TunnelProtocol string `json:"tunnel_protocol"`
-	// TODO: add ZeroTier fields
+	TunnelProtocol  string `json:"tunnel_protocol"`
+	Organization    string `json:"organization,omitempty"`
+	GatewayUniqueID string `json:"gateway_unique_id,omitempty"`
+	DNS             struct {
+		DoHIPs []string `json:"doh_ips,omitempty"`
+	} `json:"dns,omitzero"`
 }
 
 type Devices []Device

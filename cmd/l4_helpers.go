@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"context"
 	"fmt"
 	"log"
 	"net"
@@ -32,7 +33,7 @@ type l4ProxyOptions struct {
 	onDisconnect      string
 }
 
-func buildL4Proxy(cmd *cobra.Command, mode string) (l4ProxyOptions, *api.L4Proxy, error) {
+func buildL4Proxy(cmd *cobra.Command, mode string) (l4ProxyOptions, proxyDial, error) {
 	var opts l4ProxyOptions
 	var err error
 
@@ -102,7 +103,11 @@ func buildL4Proxy(cmd *cobra.Command, mode string) (l4ProxyOptions, *api.L4Proxy
 	if err != nil {
 		return opts, nil, fmt.Errorf("failed to generate cert: %v", err)
 	}
-	tlsConfig, err := api.PrepareTlsConfig(privKey, peerPubKey, cert, internal.L4ConnectSNI, opts.insecure)
+	sni := internal.L4ConnectSNI
+	if config.AppConfig.Organization != "" {
+		sni = internal.ZeroTrustL4SNI
+	}
+	tlsConfig, err := api.PrepareTlsConfig(privKey, peerPubKey, cert, sni, opts.insecure)
 	if err != nil {
 		return opts, nil, fmt.Errorf("failed to prepare TLS config: %v", err)
 	}
@@ -136,12 +141,13 @@ func buildL4Proxy(cmd *cobra.Command, mode string) (l4ProxyOptions, *api.L4Proxy
 		UseOSResolver: opts.localDNS && opts.systemDNS,
 	}
 
+	gateway := useGatewayDNS(cmd, config.AppConfig.Organization)
 	proxy, err := api.NewL4Proxy(api.L4ProxyConfig{
 		TLSConfig:      tlsConfig,
 		QUICConfig:     l4QUICConfig(opts.keepalivePeriod, opts.initialPacketSize),
 		Endpoint:       endpoint,
 		DNSResolver:    resolver,
-		ResolveLocally: opts.localDNS,
+		ResolveLocally: opts.localDNS && !gateway,
 		OnConnect: func(target string) {
 			env := cloneHookEnv(hookEnv)
 			env["USQUE_EVENT"] = "connect"
@@ -159,7 +165,22 @@ func buildL4Proxy(cmd *cobra.Command, mode string) (l4ProxyOptions, *api.L4Proxy
 		return opts, nil, fmt.Errorf("failed to create l4 proxy: %v", err)
 	}
 
-	return opts, proxy, nil
+	raw := func(ctx context.Context, network, addr string) (net.Conn, error) {
+		switch network {
+		case "tcp", "tcp4", "tcp6":
+			return proxy.DialContext(ctx, addr)
+		default:
+			return nil, fmt.Errorf("unsupported network %s", network)
+		}
+	}
+	dial, err := gatewayDial(cmd, opts.dnsTimeout, true, true, raw)
+	if err != nil {
+		return opts, nil, err
+	}
+	if dial == nil {
+		return opts, raw, nil
+	}
+	return opts, dial, nil
 }
 
 func l4QUICConfig(keepalivePeriod time.Duration, initialPacketSize uint16) *quic.Config {
@@ -206,14 +227,14 @@ func addL4ProxyFlags(cmd *cobra.Command, defaultPort, proxyName string) {
 	cmd.Flags().StringP("username", "u", "", "Username for proxy authentication (specify both username and password to enable)")
 	cmd.Flags().StringP("password", "w", "", "Password for proxy authentication (specify both username and password to enable)")
 	cmd.Flags().IntP("connect-port", "P", 443, "Used port for MASQUE connection")
-	cmd.Flags().StringArrayP("dns", "d", []string{"9.9.9.9", "149.112.112.112", "2620:fe::fe", "2620:fe::9"}, "DNS servers for local proxy name lookups with -l (unless --system-dns)")
-	cmd.Flags().DurationP("dns-timeout", "t", 2*time.Second, "Timeout for DNS queries")
+	cmd.Flags().StringArrayP("dns", "d", []string{"9.9.9.9", "149.112.112.112", "2620:fe::fe", "2620:fe::9"}, "DNS servers for local proxy lookups. Explicit -d overrides automatic Zero Trust Gateway DNS")
+	cmd.Flags().DurationP("dns-timeout", "t", 2*time.Second, "DNS query timeout (automatic Zero Trust Gateway DNS defaults to 6s)")
 	cmd.Flags().BoolP("ipv6", "6", false, "Use IPv6 for MASQUE connection")
 	cmd.Flags().DurationP("keepalive-period", "k", 30*time.Second, "Keepalive period for MASQUE connection")
 	cmd.Flags().Uint16P("initial-packet-size", "i", 0, "Custom initial packet size for MASQUE connection (default: auto with PMTU discovery)")
 	cmd.Flags().Bool("insecure", false, "Disable endpoint certificate pinning and trust any certificate")
-	cmd.Flags().BoolP("local-dns", "l", true, "Resolve proxy target names locally before opening L4 CONNECT streams (required for hostname targets)")
-	cmd.Flags().Bool("system-dns", false, "Resolve names via the OS (e.g. /etc/resolv.conf) instead of -d")
+	cmd.Flags().BoolP("local-dns", "l", true, "Resolve names locally before L4 CONNECT. Zero Trust uses Gateway DNS unless explicitly overridden")
+	cmd.Flags().Bool("system-dns", false, "Resolve names via the OS instead of -d or automatic Zero Trust Gateway DNS")
 	cmd.Flags().String("on-connect", "", "Path to an executable to run after each successful L4 CONNECT stream (no args; context via USQUE_* env vars)")
 	cmd.Flags().String("on-disconnect", "", "Path to an executable to run after each L4 CONNECT stream closes (no args; context via USQUE_* env vars)")
 }
