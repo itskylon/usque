@@ -29,6 +29,8 @@ type SOCKS5Config struct {
 	TCPTimeout time.Duration // 0 = no deadline on TCP CONNECT relay
 	UDPTimeout time.Duration // 0 = no deadline on remote UDP reads
 	Logger     *log.Logger
+	// OnListening runs after binding all sockets and returns a cleanup callback.
+	OnListening func(net.Addr) func()
 }
 
 // SOCKS5Server wraps txthinking/socks5; DialTCP/DialUDP are package globals (last NewSOCKS5Server wins).
@@ -163,8 +165,14 @@ func (s *SOCKS5Server) listenAndServe() error {
 			return l.Close()
 		},
 	})
-	if s.cfg.TCPOnly {
+	wait := func() error {
+		if s.cfg.OnListening != nil {
+			defer s.cfg.OnListening(l.Addr())()
+		}
 		return srv.RunnerGroup.Wait()
+	}
+	if s.cfg.TCPOnly {
+		return wait()
 	}
 
 	addr1, err := net.ResolveUDPAddr("udp", srv.Addr)
@@ -212,7 +220,7 @@ func (s *SOCKS5Server) listenAndServe() error {
 			return srv.UDPConn.Close()
 		},
 	})
-	return srv.RunnerGroup.Wait()
+	return wait()
 }
 
 func logSOCKSError(stage string, addr net.Addr, err error) {

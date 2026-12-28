@@ -12,6 +12,7 @@ Usque is an open-source reimplementation of the Cloudflare WARP client's MASQUE 
   - [Building from source](#building-from-source)
     - [Docker](#docker)
   - [Usage](#usage)
+    - [Stop and restart](#stop-and-restart)
     - [Registration](#registration)
     - [Enrolling](#enrolling)
     - [Native Tunnel Mode (for Advanced Users, Linux and Windows only!)](#native-tunnel-mode-for-advanced-users-linux-and-windows-only)
@@ -97,16 +98,20 @@ Usage:
   usque [command]
 
 Available Commands:
+  account       Manage account and license keys
   completion    Generate the autocompletion script for the specified shell
   enroll        Enrolls a MASQUE private key and switches mode
   help          Help about any command
   http-proxy    Expose Warp as an HTTP proxy with CONNECT support
   l4-http-proxy Expose Warp as an L4 TCP-only HTTP proxy with CONNECT support
   l4-socks      Expose Warp as an L4 TCP-only SOCKS5 proxy
+  login         Sign in to Cloudflare Zero Trust in the browser (macOS)
   nativetun     Expose Warp as a native TUN device
   portfw        Forward ports through a MASQUE tunnel
   register      Register a new client and enroll a device key
+  restart       Restart a running Usque instance
   socks         Expose Warp as a SOCKS5 proxy
+  stop          Stop a running Usque instance
   version       Print the version number of usque
 
 Flags:
@@ -117,6 +122,23 @@ Use "usque [command] --help" for more information about a command.
 ```
 
 On macOS, use [browser login](#zerotrust-support) for a Zero Trust organization. For a personal WARP account, follow the registration steps below.
+
+### Stop and restart
+
+On macOS and Linux, run the following from another terminal as the same user who started Usque:
+
+```shell
+./usque restart                 # Restart the only running instance
+./usque restart -p 11088        # Select a proxy by listening port
+./usque -c config-acme.json stop  # Select a service by profile
+./usque stop                    # Stop the only running instance
+```
+
+Use one command at a time. With multiple matches, specify `-p`, `-c` or `--pid` to select exactly one instance. Filters can be combined. Only services launched with this version are discoverable. Start an older service once with the new binary before using these commands.
+
+Restart replaces the running process in place with the original arguments, working directory and PID. It drops active connections, reloads the configuration and refreshes automatic Gateway DNS. A stopped service must be started again with its original service command. For proxies, a successful restart confirms that the listener is back. Test a request separately to check upstream connectivity.
+
+Control uses a private Unix socket under the user's cache directory. It does not store passwords or command lines. If that directory is unavailable, the service logs a warning and can still run in the foreground.
 
 ### Registration
 

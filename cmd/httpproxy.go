@@ -290,8 +290,17 @@ var httpProxyCmd = &cobra.Command{
 		}
 
 		log.Printf("HTTP proxy listening on %s:%s\n", bindAddress, port)
-		return server.ListenAndServe()
+		return serveHTTPProxy(cmd, server)
 	},
+}
+
+func serveHTTPProxy(cmd *cobra.Command, server *http.Server) error {
+	ln, err := net.Listen("tcp", server.Addr)
+	if err != nil {
+		return err
+	}
+	defer startControl(cmd, ln.Addr())()
+	return server.Serve(ln)
 }
 
 // authenticate verifies the Proxy-Authorization header in an HTTP request.

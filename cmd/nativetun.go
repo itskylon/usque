@@ -220,6 +220,7 @@ var nativeTunCmd = &cobra.Command{
 
 		log.Println("Tunnel established, you may now set up routing and DNS")
 
+		defer startControl(cmd, nil)()
 		select {}
 	},
 }

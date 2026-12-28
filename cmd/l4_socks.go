@@ -22,12 +22,13 @@ var l4SocksCmd = &cobra.Command{
 
 		addr := net.JoinHostPort(opts.bind, opts.port)
 		server, err := internal.NewSOCKS5Server(internal.SOCKS5Config{
-			Addr:     addr,
-			Username: opts.username,
-			Password: opts.password,
-			DialTCP:  dial,
-			TCPOnly:  true,
-			Logger:   log.Default(),
+			OnListening: func(addr net.Addr) func() { return startControl(cmd, addr) },
+			Addr:        addr,
+			Username:    opts.username,
+			Password:    opts.password,
+			DialTCP:     dial,
+			TCPOnly:     true,
+			Logger:      log.Default(),
 		})
 		if err != nil {
 			return err

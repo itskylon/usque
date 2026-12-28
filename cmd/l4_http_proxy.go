@@ -47,7 +47,7 @@ var l4HTTPProxyCmd = &cobra.Command{
 		}
 
 		log.Printf("L4 HTTP proxy listening on %s", server.Addr)
-		return server.ListenAndServe()
+		return serveHTTPProxy(cmd, server)
 	},
 }
 

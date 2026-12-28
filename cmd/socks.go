@@ -280,15 +280,16 @@ var socksCmd = &cobra.Command{
 		}
 
 		server, err := internal.NewSOCKS5Server(internal.SOCKS5Config{
-			Addr:       net.JoinHostPort(bindAddress, port),
-			Username:   username,
-			Password:   password,
-			Resolver:   resolver,
-			TunNet:     tunNet,
-			DialTCP:    dial,
-			DialUDP:    dial,
-			UDPTimeout: udpTimeout,
-			Logger:     log.New(internal.NewTZStampWriter(os.Stderr), "socks5: ", 0),
+			OnListening: func(addr net.Addr) func() { return startControl(cmd, addr) },
+			Addr:        net.JoinHostPort(bindAddress, port),
+			Username:    username,
+			Password:    password,
+			Resolver:    resolver,
+			TunNet:      tunNet,
+			DialTCP:     dial,
+			DialUDP:     dial,
+			UDPTimeout:  udpTimeout,
+			Logger:      log.New(internal.NewTZStampWriter(os.Stderr), "socks5: ", 0),
 		})
 		if err != nil {
 			cmd.Printf("Failed to create SOCKS proxy: %v\n", err)

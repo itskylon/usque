@@ -266,6 +266,8 @@ var portFwCmd = &cobra.Command{
 
 		log.Printf("Virtual tunnel created, forwarding ports")
 
+		defer startControl(cmd, nil)()
+
 		// Start Local Port Forwarding (-L)
 		for _, pm := range localPortMappings {
 			go func(pm internal.PortMapping) {
