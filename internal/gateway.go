@@ -73,7 +73,7 @@ func NewGatewayDialer(host string, ips []netip.Addr, ipv4, ipv6 bool, timeout ti
 					return c, nil
 				}
 			}
-			return nil, errors.New("Gateway DNS endpoints unreachable")
+			return nil, errors.New("no reachable Gateway DNS endpoints")
 		},
 	}
 	return &GatewayDialer{
@@ -130,7 +130,7 @@ func (g *GatewayDialer) DialContext(ctx context.Context, network, address string
 	if dialErr != nil {
 		return nil, dialErr
 	}
-	return nil, errors.New("Gateway DNS returned no usable addresses")
+	return nil, errors.New("no usable addresses returned by Gateway DNS")
 }
 
 const dnsMediaType = "application/dns-message"
@@ -151,14 +151,14 @@ func (g *GatewayDialer) lookup(ctx context.Context, name dnsmessage.Name, typ dn
 	resp, err := g.client.Do(req)
 	if err != nil {
 		if ctx.Err() != nil {
-			return nil, fmt.Errorf("Gateway DNS: %w", ctx.Err())
+			return nil, fmt.Errorf("querying Gateway DNS: %w", ctx.Err())
 		}
 		// Transport errors may contain the tenant identifier or endpoint.
-		return nil, errors.New("Gateway DNS HTTPS connection failed")
+		return nil, errors.New("relay to Gateway DNS: HTTPS connection failed")
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("Gateway DNS returned HTTP %d", resp.StatusCode)
+		return nil, fmt.Errorf("unexpected Gateway DNS response: HTTP %d", resp.StatusCode)
 	}
 	media, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type"))
 	if media != dnsMediaType {
@@ -171,7 +171,7 @@ func (g *GatewayDialer) lookup(ctx context.Context, name dnsmessage.Name, typ dn
 		return nil, errors.New("invalid Gateway DNS response")
 	}
 	if reply.RCode != dnsmessage.RCodeSuccess {
-		return nil, fmt.Errorf("Gateway DNS: %s", reply.RCode)
+		return nil, fmt.Errorf("querying Gateway DNS: %s", reply.RCode)
 	}
 	return gatewayAddresses(q, reply.Answers)
 }

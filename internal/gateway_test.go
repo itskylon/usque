@@ -69,7 +69,9 @@ func TestGatewayDialContext(t *testing.T) {
 					return
 				}
 				w.Header().Set("Content-Type", "application/dns-message")
-				w.Write(reply)
+				if _, err := w.Write(reply); err != nil {
+					t.Error(err)
+				}
 			}))
 			defer server.Close()
 
@@ -84,7 +86,7 @@ func TestGatewayDialContext(t *testing.T) {
 						return (&net.Dialer{}).DialContext(ctx, network, server.Listener.Addr().String())
 					case tc.want:
 						c, peer := net.Pipe()
-						peer.Close()
+						_ = peer.Close()
 						return c, nil
 					default:
 						t.Errorf("unexpected tunnel dial %s", address)
@@ -100,7 +102,7 @@ func TestGatewayDialContext(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			conn.Close()
+			_ = conn.Close()
 			if queries.Load() != tc.queries || (failed.Load() > 0) != (tc.queries > 0) {
 				t.Fatalf("got %d queries and %d first-endpoint failures", queries.Load(), failed.Load())
 			}
@@ -133,7 +135,7 @@ func TestGatewayFailsClosed(t *testing.T) {
 			}
 			calls := 0
 			g.client.Transport = gatewayRoundTrip(func(r *http.Request) (*http.Response, error) {
-				defer r.Body.Close()
+				defer func() { _ = r.Body.Close() }()
 				calls++
 				if calls > 1 {
 					return nil, errors.New("unexpected retry")

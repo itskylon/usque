@@ -23,7 +23,7 @@ func useGatewayDNS(cmd *cobra.Command, organization string) bool {
 	// choice of local resolution should override a Zero Trust policy.
 	local, _ := f.GetBool("local-dns")
 	system, _ := f.GetBool("system-dns")
-	return !(local && (f.Changed("local-dns") || system))
+	return !local || (!f.Changed("local-dns") && !system)
 }
 
 // A nil dialer selects the original proxy path. A policy error must never
