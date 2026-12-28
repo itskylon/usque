@@ -1,10 +1,10 @@
 # usque
 
-[中文使用指南](README.zh-CN.md) · [代理设置](README.zh-CN.md#代理设置) · [常见问题](README.zh-CN.md#常见问题) · [English reference](#table-of-contents)
+[中文使用指南](README.zh-CN.md) · [Surge 配置](README.zh-CN.md#surge) · [Clash 配置](README.zh-CN.md#clash) · [常见问题](README.zh-CN.md#常见问题) · [English reference](#table-of-contents)
 
-在 macOS 上用浏览器登录 Cloudflare Zero Trust，启动 Usque，再让需要访问企业站点的应用使用本机 SOCKS5 代理。Usque 会在启动和重启代理时读取企业 DNS 策略。
+在 macOS 上用浏览器登录 Cloudflare Zero Trust，启动 Usque，再用 **Surge / Clash** 按域名分流。企业域名通过「企业代理」组走 WARP，其他网站沿用原有规则。Usque 在启动和重启时自动读取企业 DNS 策略。
 
-[![应用将域名交给本机 Usque。Usque 通过 WARP 查询企业 DNS，再连接目标站点。](_docs/usque-warp.svg)](_docs/usque-warp.svg)
+[![Surge / Clash 将企业域名交给企业代理组，经本机 Usque 和 WARP 访问企业站点。普通代理组可选择订阅节点或企业代理。](_docs/usque-warp.svg)](_docs/usque-warp.svg)
 
 **日常启动** · 已在本仓库编译并登录过的用户，在项目目录执行下方命令。将 `acme` 换成自己的团队名。首次使用请先看[编译与登录](README.zh-CN.md#首次使用)。
 

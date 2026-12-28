@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="960" height="400" viewBox="0 0 960 400" role="img" aria-labelledby="title desc" xml:lang="zh-CN">
-  <title id="title">Usque 企业 WARP 网络拓扑</title>
-  <desc id="desc">Usque 加载本机的 Zero Trust 设备配置。应用把域名交给 127.0.0.1:11088 上的 SOCKS5 代理。Usque 通过 WARP 向 Gateway DNS 查询地址，再经同一隧道连接企业站点。</desc>
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="572" viewBox="0 0 960 572" role="img" aria-labelledby="title desc" xml:lang="zh-CN">
+  <title id="title">Surge / Clash 分流与 Usque 企业 WARP 拓扑</title>
+  <desc id="desc">应用通过 Surge 或 Clash 按域名分流。企业域名固定使用企业代理组。普通 Proxy 组可选订阅节点或企业代理。企业代理通过本机 SOCKS5 端口 11088 将域名交给 Usque，Usque 经 WARP 查询 Gateway DNS 并访问企业站点。</desc>
   <style>
     text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; text-anchor:middle; fill:#182b45 }
     .canvas { fill:#f6f8fc }
@@ -18,36 +18,52 @@
     .zone { font-size:14px; font-weight:650; letter-spacing:1px; text-anchor:start }
     .line { fill:none; stroke-width:2.5; stroke-linejoin:round; stroke-linecap:round }
     .primary { stroke:#235fd0 }
-    .config { stroke:#647893 }
+    .choice { stroke:#647893 }
     .query { stroke:#08766e; stroke-dasharray:6 6 }
     .key { stroke:#08766e }
     @media (prefers-color-scheme: dark) {
       text { fill:#f1f5fb } .canvas { fill:#151f30 } .cloud { fill:#112d33 }
       .paper { fill:#23334b } .face { fill:#314767 } .edge { fill:#49688c }
       .shape { stroke:#b6d1fa } .blue,.route { fill:#90baff } .teal { fill:#65ded0 }
-      .sub { fill:#becde1 } .primary { stroke:#90baff } .config { stroke:#afc1d7 }
+      .sub { fill:#becde1 } .primary { stroke:#90baff } .choice { stroke:#afc1d7 }
       .query,.key { stroke:#65ded0 }
     }
   </style>
-  <rect class="canvas" width="960" height="400" rx="20"/>
-  <rect class="cloud" x="12" y="200" width="936" height="188" rx="14"/>
+  <rect class="canvas" width="960" height="572" rx="20"/>
+  <rect class="cloud" x="12" y="344" width="936" height="216" rx="14"/>
   <text class="zone sub" x="28" y="31">本机 · macOS</text>
-  <text class="zone teal" x="28" y="228">企业网络</text>
+  <text class="zone teal" x="28" y="370">企业网络</text>
 
+  <!-- Solid blue is the enterprise route. Gray marks a user-selected path. -->
   <g class="line primary">
-    <path d="M210 77 H418 m-9 -6 9 6 -9 6"/>
-    <path d="M480 173 V240 m-6 -9 6 9 6 -9"/>
-    <path d="M541 280 H752 m-9 -6 9 6 -9 6"/>
+    <path d="M210 77 H415 m-9 -6 9 6 -9 6"/>
+    <path d="M480 170 V210 m-6 -9 6 9 6 -9"/>
+    <path d="M418 250 H212 m9 -6 -9 6 9 6"/>
+    <path d="M150 332 V385 m-6 -9 6 9 6 -9"/>
+    <path d="M209 427 H255 Q267 427 267 439 V512 Q267 524 279 524 H798 Q810 524 810 512 V496 m-6 9 6 -9 6 9"/>
   </g>
-  <path class="line config" d="M754 77 H541 m9 -6 -9 6 9 6"/>
-  <path class="line query" d="M419 280 H208"/>
-  <path class="line key" d="M217 274 208 280 217 286"/>
-  <text class="route" x="314" y="63">SOCKS5</text>
-  <text class="sub" x="648" y="63">启动时加载</text>
-  <text class="route" x="540" y="212">MASQUE</text>
-  <text class="teal" font-size="16" font-weight="560" x="314" y="265">① 查询域名 · DoH</text>
-  <text class="route" x="647" y="265">② 访问站点 · HTTPS</text>
+  <g class="line choice">
+    <path d="M540 77 H752 m-9 -6 9 6 -9 6"/>
+    <path d="M810 170 V214 m-6 -9 6 9 6 -9"/>
+    <path d="M810 187 H664 Q652 187 652 199 V238 Q652 250 640 250 H543 m9 -6 -9 6 9 6"/>
+  </g>
+  <path class="line query" d="M267 427 H424"/>
+  <path class="line key" d="M415 421 424 427 415 433"/>
+  <g class="route">
+    <text x="312" y="65" class="route">提交请求</text>
+    <text x="536" y="198" class="route">企业域名</text>
+    <text x="315" y="237" class="route">SOCKS5</text>
+    <text x="213" y="365" class="route">MASQUE</text>
+    <text x="535" y="548" class="route">② 连接目标地址 · HTTPS</text>
+  </g>
+  <g class="sub">
+    <text x="645" y="65" class="sub">普通代理规则</text>
+    <text x="594" y="237" class="sub">选企业代理</text>
+    <text x="862" y="199" class="sub">选节点</text>
+    <text x="346" y="413" class="teal">① 查询域名 · DoH</text>
+  </g>
 
+  <!-- App window, rule table and manual selector -->
   <g class="shape" transform="translate(150 77)">
     <rect class="edge" x="-33" y="-22" width="72" height="50" rx="6"/>
     <rect class="paper" x="-38" y="-27" width="72" height="50" rx="6"/>
@@ -55,44 +71,73 @@
     <path d="M-30 -20 h1 m5 0 h1 m5 0 h1" class="primary" stroke-width="3"/>
   </g>
   <g class="shape" transform="translate(480 77)">
+    <path class="edge" d="M-41 5 0 -14 41 5 V13 L0 33 -41 13Z"/>
+    <path class="paper" d="M-41 5 0 -14 41 5 0 25Z"/>
+    <path class="face" d="M-41 -11 0 -30 41 -11 V-4 L0 16 -41 -4Z"/>
+    <path class="paper" d="M-41 -11 0 -30 41 -11 0 9Z"/>
+    <path d="M-17 -4 2 -13 H17 M-2 -11 -2 -19" class="line primary"/>
+    <circle class="blue" stroke="none" cx="-17" cy="-4" r="3.5"/>
+    <circle class="blue" stroke="none" cx="17" cy="-13" r="3.5"/>
+  </g>
+  <g class="shape" transform="translate(810 77)">
+    <rect class="face" x="-31" y="-28" width="62" height="56" rx="8"/>
+    <path d="M-19 -13 H19 M-19 0 H19 M-19 13 H19" fill="none"/>
+    <g class="paper"><circle cx="-7" cy="-13" r="5"/><circle cx="10" cy="0" r="5"/><circle cx="-10" cy="13" r="5"/></g>
+  </g>
+  <g class="head">
+    <text x="150" y="132">浏览器与应用</text>
+    <text x="480" y="132">Surge / Clash</text>
+    <text x="810" y="132">Proxy</text>
+  </g>
+  <text class="sub" x="150" y="156">使用分流客户端</text>
+  <text class="sub" x="480" y="156">按规则顺序匹配</text>
+  <text class="sub" x="810" y="156">手动选择出口</text>
+
+  <!-- Local services -->
+  <g class="shape" transform="translate(150 250)">
     <rect class="edge" x="-34" y="-22" width="73" height="46" rx="7"/>
     <rect class="paper" x="-39" y="-27" width="73" height="46" rx="7"/>
     <path class="line primary" d="M-23 -12 -13 -4 -23 4 M-5 5 H10" stroke-width="3"/>
   </g>
-  <g class="shape" transform="translate(810 77)">
+  <g class="shape" transform="translate(480 249)">
     <path class="face" d="M0 -28 25 -18 V-2 Q25 18 0 29 Q-25 18 -25 -2 V-18Z"/>
     <path d="M-11 -1 -3 7 12 -9" class="line primary" stroke-width="3.5"/>
   </g>
-  <g class="head">
-    <text x="150" y="132">浏览器与应用</text>
-    <text x="480" y="132">Usque CLI</text>
-    <text x="810" y="132">Zero Trust 设备配置</text>
+  <g class="shape" transform="translate(810 249)">
+    <rect class="face" x="-32" y="-24" width="64" height="20" rx="5"/>
+    <rect class="paper" x="-32" y="3" width="64" height="20" rx="5"/>
+    <path d="M-21 -14 h2 M-21 13 h2 M1 -14 H20 M1 13 H20"/>
   </g>
-  <text class="sub" x="150" y="156">通过代理传递域名</text>
-  <text class="sub code" x="480" y="156">127.0.0.1:11088</text>
-  <text class="sub code" x="810" y="156">config-acme.json</text>
+  <g class="head">
+    <text x="150" y="299">Usque CLI</text>
+    <text x="480" y="299">企业代理</text>
+    <text x="810" y="299">Auto / 订阅节点</text>
+  </g>
+  <text class="sub code" x="150" y="321">127.0.0.1:11088</text>
+  <text class="sub" x="480" y="321">WARP-SOCKS5</text>
+  <text class="sub" x="810" y="321">沿用原有出口</text>
 
-  <g class="shape" transform="translate(150 280)">
+  <!-- DNS is a side query, never a hop in the application data path. -->
+  <g class="shape" transform="translate(150 425)">
+    <path class="paper" d="M-27 18 A16 16 0 0 1 -26 -14 A25 25 0 0 1 21 -9 A14 14 0 1 1 26 18Z"/>
+    <path class="line primary" d="M-18 3 H14 M7 -4 14 3 7 10"/>
+  </g>
+  <g class="shape" transform="translate(480 425)">
     <path class="face" d="M-26 -17 V16 A26 9 0 0 0 26 16 V-17"/>
     <ellipse class="paper" rx="26" ry="9" cy="-17"/>
     <path fill="none" d="M-26 -1 A26 9 0 0 0 26 -1"/>
     <circle class="teal" stroke="none" cx="14" cy="14" r="3"/>
   </g>
-  <g class="shape" transform="translate(480 280)">
-    <path class="paper" d="M-27 18 A16 16 0 0 1 -26 -14 A25 25 0 0 1 21 -9 A14 14 0 1 1 26 18Z"/>
-    <path class="line primary" d="M-18 3 H14 M7 -4 14 3 7 10"/>
-  </g>
-  <g class="shape" transform="translate(810 280)">
+  <g class="shape" transform="translate(810 425)">
     <rect class="paper" x="-25" y="-29" width="36" height="54" rx="3"/>
     <path class="face" d="M11 -10 H26 V25 H11Z"/>
     <path d="M-15 -17 H-11 M-4 -17 H0 M-15 -6 H-11 M-4 -6 H0 M-15 5 H-11 M-4 5 H0 M-33 25 H34 M-11 25 V15 H-3 V25" fill="none"/>
   </g>
   <g class="head">
-    <text x="150" y="334">Gateway DNS</text>
-    <text x="480" y="334">Cloudflare WARP</text>
-    <text x="810" y="334">企业站点</text>
+    <text x="150" y="478">Cloudflare WARP</text>
+    <text x="480" y="478">Gateway DNS</text>
+    <text x="810" y="478">企业站点</text>
   </g>
-  <text class="sub" x="150" y="359">按企业策略解析域名</text>
-  <text class="sub" x="480" y="359">同一条隧道承载两类请求</text>
-  <text class="sub code" x="810" y="359">git.corp.example.com</text>
+  <text class="sub" x="150" y="502">同一条企业隧道</text>
+  <text class="sub" x="480" y="502">使用设备策略下发的解析器</text>
 </svg>
