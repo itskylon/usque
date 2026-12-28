@@ -1,10 +1,10 @@
 # usque
 
-[中文使用指南](README.zh-CN.md) · [Surge 配置](README.zh-CN.md#surge-分流) · [常见问题](README.zh-CN.md#常见问题) · [English reference](#table-of-contents)
+[中文使用指南](README.zh-CN.md) · [代理设置](README.zh-CN.md#代理设置) · [常见问题](README.zh-CN.md#常见问题) · [English reference](#table-of-contents)
 
-在 Mac 上用浏览器登录 Cloudflare Zero Trust，启动本机 SOCKS5 代理，再由 Surge 决定哪些请求走企业 WARP。这个 Go 版本会在代理启动时读取企业 DNS 策略，支持按端口停止和重启实例。
+在 macOS 上用浏览器登录 Cloudflare Zero Trust，启动 Usque，再让需要访问企业站点的应用使用本机 SOCKS5 代理。Usque 会在启动和重启代理时读取企业 DNS 策略。
 
-[![Surge 将公司域名交给 KNGROUP，经本机 Usque 和 WARP 访问企业站点。普通 Proxy 可选 KNGROUP 或订阅节点。](_docs/surge-warp.svg)](_docs/surge-warp.svg)
+[![应用将域名交给本机 Usque。Usque 通过 WARP 查询企业 DNS，再连接目标站点。](_docs/usque-warp.svg)](_docs/usque-warp.svg)
 
 **日常启动** · 已在本仓库编译并登录过的用户，在项目目录执行下方命令。将 `acme` 换成自己的团队名。首次使用请先看[编译与登录](README.zh-CN.md#首次使用)。
 

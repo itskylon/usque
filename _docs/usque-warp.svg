@@ -1,0 +1,98 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="400" viewBox="0 0 960 400" role="img" aria-labelledby="title desc" xml:lang="zh-CN">
+  <title id="title">Usque 企业 WARP 网络拓扑</title>
+  <desc id="desc">Usque 加载本机的 Zero Trust 设备配置。应用把域名交给 127.0.0.1:11088 上的 SOCKS5 代理。Usque 通过 WARP 向 Gateway DNS 查询地址，再经同一隧道连接企业站点。</desc>
+  <style>
+    text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; text-anchor:middle; fill:#182b45 }
+    .canvas { fill:#f6f8fc }
+    .cloud { fill:#e6f4f3 }
+    .paper { fill:#fff }
+    .face { fill:#dfe9fb }
+    .edge { fill:#b9cff1 }
+    .shape { stroke:#2b528b; stroke-width:2; stroke-linejoin:round; stroke-linecap:round }
+    .blue { fill:#235fd0 }
+    .teal { fill:#08766e }
+    .head { font-size:21px; font-weight:660 }
+    .sub { font-size:16px; fill:#486078 }
+    .route { font-size:16px; font-weight:560; fill:#245bb3 }
+    .code { font-family:ui-monospace, Menlo, Consolas, monospace; font-size:16px }
+    .zone { font-size:14px; font-weight:650; letter-spacing:1px; text-anchor:start }
+    .line { fill:none; stroke-width:2.5; stroke-linejoin:round; stroke-linecap:round }
+    .primary { stroke:#235fd0 }
+    .config { stroke:#647893 }
+    .query { stroke:#08766e; stroke-dasharray:6 6 }
+    .key { stroke:#08766e }
+    @media (prefers-color-scheme: dark) {
+      text { fill:#f1f5fb } .canvas { fill:#151f30 } .cloud { fill:#112d33 }
+      .paper { fill:#23334b } .face { fill:#314767 } .edge { fill:#49688c }
+      .shape { stroke:#b6d1fa } .blue,.route { fill:#90baff } .teal { fill:#65ded0 }
+      .sub { fill:#becde1 } .primary { stroke:#90baff } .config { stroke:#afc1d7 }
+      .query,.key { stroke:#65ded0 }
+    }
+  </style>
+  <rect class="canvas" width="960" height="400" rx="20"/>
+  <rect class="cloud" x="12" y="200" width="936" height="188" rx="14"/>
+  <text class="zone sub" x="28" y="31">本机 · macOS</text>
+  <text class="zone teal" x="28" y="228">企业网络</text>
+
+  <g class="line primary">
+    <path d="M210 77 H418 m-9 -6 9 6 -9 6"/>
+    <path d="M480 173 V240 m-6 -9 6 9 6 -9"/>
+    <path d="M541 280 H752 m-9 -6 9 6 -9 6"/>
+  </g>
+  <path class="line config" d="M754 77 H541 m9 -6 -9 6 9 6"/>
+  <path class="line query" d="M419 280 H208"/>
+  <path class="line key" d="M217 274 208 280 217 286"/>
+  <text class="route" x="314" y="63">SOCKS5</text>
+  <text class="sub" x="648" y="63">启动时加载</text>
+  <text class="route" x="540" y="212">MASQUE</text>
+  <text class="teal" font-size="16" font-weight="560" x="314" y="265">① 查询域名 · DoH</text>
+  <text class="route" x="647" y="265">② 访问站点 · HTTPS</text>
+
+  <g class="shape" transform="translate(150 77)">
+    <rect class="edge" x="-33" y="-22" width="72" height="50" rx="6"/>
+    <rect class="paper" x="-38" y="-27" width="72" height="50" rx="6"/>
+    <path d="M-38 -13 H34 M-24 0 H18 M-24 10 H2" fill="none"/>
+    <path d="M-30 -20 h1 m5 0 h1 m5 0 h1" class="primary" stroke-width="3"/>
+  </g>
+  <g class="shape" transform="translate(480 77)">
+    <rect class="edge" x="-34" y="-22" width="73" height="46" rx="7"/>
+    <rect class="paper" x="-39" y="-27" width="73" height="46" rx="7"/>
+    <path class="line primary" d="M-23 -12 -13 -4 -23 4 M-5 5 H10" stroke-width="3"/>
+  </g>
+  <g class="shape" transform="translate(810 77)">
+    <path class="face" d="M0 -28 25 -18 V-2 Q25 18 0 29 Q-25 18 -25 -2 V-18Z"/>
+    <path d="M-11 -1 -3 7 12 -9" class="line primary" stroke-width="3.5"/>
+  </g>
+  <g class="head">
+    <text x="150" y="132">浏览器与应用</text>
+    <text x="480" y="132">Usque CLI</text>
+    <text x="810" y="132">Zero Trust 设备配置</text>
+  </g>
+  <text class="sub" x="150" y="156">通过代理传递域名</text>
+  <text class="sub code" x="480" y="156">127.0.0.1:11088</text>
+  <text class="sub code" x="810" y="156">config-acme.json</text>
+
+  <g class="shape" transform="translate(150 280)">
+    <path class="face" d="M-26 -17 V16 A26 9 0 0 0 26 16 V-17"/>
+    <ellipse class="paper" rx="26" ry="9" cy="-17"/>
+    <path fill="none" d="M-26 -1 A26 9 0 0 0 26 -1"/>
+    <circle class="teal" stroke="none" cx="14" cy="14" r="3"/>
+  </g>
+  <g class="shape" transform="translate(480 280)">
+    <path class="paper" d="M-27 18 A16 16 0 0 1 -26 -14 A25 25 0 0 1 21 -9 A14 14 0 1 1 26 18Z"/>
+    <path class="line primary" d="M-18 3 H14 M7 -4 14 3 7 10"/>
+  </g>
+  <g class="shape" transform="translate(810 280)">
+    <rect class="paper" x="-25" y="-29" width="36" height="54" rx="3"/>
+    <path class="face" d="M11 -10 H26 V25 H11Z"/>
+    <path d="M-15 -17 H-11 M-4 -17 H0 M-15 -6 H-11 M-4 -6 H0 M-15 5 H-11 M-4 5 H0 M-33 25 H34 M-11 25 V15 H-3 V25" fill="none"/>
+  </g>
+  <g class="head">
+    <text x="150" y="334">Gateway DNS</text>
+    <text x="480" y="334">Cloudflare WARP</text>
+    <text x="810" y="334">企业站点</text>
+  </g>
+  <text class="sub" x="150" y="359">按企业策略解析域名</text>
+  <text class="sub" x="480" y="359">同一条隧道承载两类请求</text>
+  <text class="sub code" x="810" y="359">git.corp.example.com</text>
+</svg>

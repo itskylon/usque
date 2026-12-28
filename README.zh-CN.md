@@ -1,23 +1,16 @@
 # Usque 企业 WARP 使用指南
 
-[返回首页](README.md) · [首次使用](#首次使用) · [启动与停止](#启动与停止) · [Surge 分流](#surge-分流) · [验证连接](#验证连接) · [常见问题](#常见问题)
+[返回首页](README.md) · [首次使用](#首次使用) · [启动与停止](#启动与停止) · [代理设置](#代理设置) · [验证连接](#验证连接) · [常见问题](#常见问题)
 
-这份指南适用于 macOS 上的 **Go 命令行版 Usque**。首次使用时在浏览器登录企业账号，之后运行 `socks` 命令即可在本机提供 SOCKS5 代理。应用可以直接指定这个代理，也可以把请求交给 Surge 分流。单独启动 Usque 不会接管整台 Mac 的网络。
+这份指南适用于 macOS 上的 **Go 命令行版 Usque**。首次使用时在浏览器登录企业账号，之后运行 `socks` 命令即可在本机提供 SOCKS5 代理。只有使用这个代理的应用请求才会通过 WARP。运行这条命令不会更改 macOS 系统代理。
 
 已持有 `config-团队名.json` 的用户可以直接跳到[启动与停止](#启动与停止)。下文用 `acme` 和 `git.corp.example.com` 举例，请替换成自己的团队名和获准访问的站点。
 
 ## 网络拓扑
 
-[![应用交给 Surge 分流。公司规则或手选 KNGROUP 进入本机 Usque。WARP 分别承载 Gateway DNS 查询与企业站点连接。](_docs/surge-warp.svg)](_docs/surge-warp.svg)
+[![应用将域名交给本机 Usque。Usque 通过 WARP 查询企业 DNS，再连接目标站点。](_docs/usque-warp.svg)](_docs/usque-warp.svg)
 
-| 请求如何匹配 | 实际出口 |
-| --- | --- |
-| 公司域名命中 `Company.list`，规则指定 `KNGROUP` | `KNGROUP → WARP · SOCKS5 → 127.0.0.1:11088 → Usque → WARP` |
-| 命中 `🔰 Proxy`，手动选了 `KNGROUP` | 同样走企业 WARP，包括其他引用这个组的请求 |
-| 命中 `🔰 Proxy`，选了订阅节点或普通 `Auto` 节点 | 走所选节点，独立的公司规则保持原出口 |
-| 命中 `DIRECT` | Surge 交给系统网络，不经过这个 SOCKS5 端口 |
-
-图中虚线是域名查询。收到域名后，Usque 经 WARP 查询企业 Gateway DNS，拿到地址后再经 WARP 连接目标站点。网站数据不会转发给 DNS 解析器。
+应用通过 SOCKS5 把目标域名交给 Usque。Usque 先通过 WARP 向企业 Gateway DNS 查询地址（虚线），再通过同一条隧道连接目标站点（实线）。网站数据不会经过 DNS 解析器。
 
 ## 首次使用
 
@@ -58,7 +51,7 @@ CGO_ENABLED=0 go build -ldflags="-s -w" -o usque .
 
 ## 启动与停止
 
-在项目目录中启动代理。只绑定本机回环地址，端口与 Surge 保持一致。
+在项目目录中执行以下命令，让代理只监听本机的 `127.0.0.1:11088`。
 
 ```sh
 ./usque -c config-acme.json socks -b 127.0.0.1 -p 11088
@@ -75,36 +68,30 @@ CGO_ENABLED=0 go build -ldflags="-s -w" -o usque .
 
 `stop` 和 `restart` 支持 macOS 与 Linux，须由启动服务的同一系统用户执行。只有一个可管理实例时可省略 `-p`，有多个时可结合 `-p`、`-c` 或 `--pid` 定位。重启会断开已有连接，沿用原参数并重新读取配置与企业 DNS 策略。**已停止的代理要用上面的 `socks` 命令重新启动。**
 
-## Surge 分流
+## 代理设置
 
-如果已经有 `KNGROUP` 和公司规则，只需核对代理地址及端口。下方是配置片段，请按节合并到现有配置，避免重复定义同名节点或组。
+在需要访问企业站点的应用里打开代理设置，填入以下参数。
 
-```ini
-[Proxy]
-WARP · SOCKS5 = socks5, 127.0.0.1, 11088
+| 设置项 | 值 |
+| --- | --- |
+| 代理类型 | SOCKS5 |
+| 服务器 | `127.0.0.1` |
+| 端口 | `11088`，与启动时的 `-p` 一致 |
+| 通过代理解析域名（远程 DNS） | 开启，让 Usque 收到原始域名 |
 
-[Proxy Group]
-KNGROUP = select, "WARP · SOCKS5"
-
-[Rule]
-DOMAIN-SUFFIX,corp.example.com,KNGROUP
-```
-
-- **公司域名**可用示例中的后缀规则，也可沿用已有的 `Company.list` 规则并指向 `KNGROUP`。采用规则模式，将公司规则放在可能提前匹配的通用规则和 `FINAL` 之前。仅配置 WARP 出口时，Usque 停止后该组不会自动改走直连。
-- 要让**普通代理**也能选 WARP，在现有 `🔰 Proxy` 组的 `select,` 后加入 `"KNGROUP",`，保留 Auto、原有节点和过滤条件。`include-all-proxies=true` 不会自动把其他策略组加入候选。只想让公司流量走 WARP 时，普通代理保持选中非 WARP 节点。
-- 要让**应用遵循分流规则**，请启用 Surge 的系统代理，或在应用中指定 Surge 监听端口。若应用直接指定 Usque 的 `11088`，请求会绕过 Surge 的规则匹配。
+如果应用接受代理 URL 且支持 `socks5h`，可直接填入 `socks5h://127.0.0.1:11088`。末尾的 `h` 表示由代理解析主机名。
 
 ### 企业 DNS 如何生效
 
 用浏览器登录生成的企业配置启动 `socks`、`http-proxy`、`l4-socks` 或 `l4-http-proxy` 时，Usque 会校验设备和组织，读取当前策略中的 Gateway 名称及可用地址。启动日志中可见 `Zero Trust DNS: Cloudflare Gateway`。组织修改策略后，重启代理即可重新获取。
 
 - 自动模式下，DNS over HTTPS（DoH）经 WARP 发送，不改 macOS 系统 DNS。策略缺失或无效会阻止启动。目标域名查询失败时不会改用公共 DNS 重试。
-- 客户端须把**域名**交给代理。若客户端已解析成 IP，Usque 会直接连接这个 IP。使用 curl 时选 `socks5h://`。
+- 客户端须把**域名**交给代理。若客户端已解析成 IP，Usque 会直接连接这个 IP。
 - 显式指定 `-d` 或启用 `-l` 会覆盖自动策略。企业配置通常保持默认即可。
 
 ## 验证连接
 
-先查上面的监听端口，再分别验证 Usque 和 Surge。把第一行的主机名换成实际站点，以下命令在同一个终端中执行。
+确认端口正在监听后，把 `HOST` 换成你有权访问的站点域名，在同一个终端执行以下命令。
 
 ```sh
 HOST=git.corp.example.com
@@ -113,16 +100,7 @@ curl -q --noproxy '' --proxy socks5h://127.0.0.1:11088 \
   -w 'HTTP %{http_code}  total %{time_total}s\n' "https://$HOST/"
 ```
 
-再用 Surge 自带的命令检查规则和实际请求。最后一行不指定策略，便于验证规则能否自动选中正确出口。
-
-```sh
-SC=/Applications/Surge.app/Contents/Applications/surge-cli
-"$SC" policy-group get KNGROUP
-"$SC" rule explain "$HOST"
-"$SC" http probe "https://$HOST/"
-```
-
-公司站点预期走 `KNGROUP → WARP · SOCKS5`。HTTP 200 或跳到预期登录页的 302 说明站点已响应。最后在浏览器登录并打开实际项目，确认业务权限。Surge 的探测使用 HEAD，个别站点只接受 GET。
+HTTP 200 表示请求成功。若返回 302，请在使用同一代理的浏览器中确认是否跳转到预期的登录页。完成登录后打开实际项目，核实访问权限。
 
 ## 常见问题
 
@@ -130,9 +108,8 @@ SC=/Applications/Surge.app/Contents/Applications/surge-cli
 | --- | --- |
 | `Type: free` 或找不到 `config.json` | 核对当前目录和 `-c` 路径。企业浏览器登录使用 `login 团队名`，普通 `register` 默认注册个人账号。 |
 | `no running Usque instance matches` | 用 `lsof` 检查端口。无监听就用 `socks` 启动。若有监听，核对进程、系统用户、端口和版本。旧实例需先用新版启动一次。若日志有 `Local stop/restart unavailable`，检查用户缓存目录权限。 |
-| `address already in use` | 检查占用者。已运行的目标实例可直接复用。若改端口，同步更新 Surge 的 SOCKS5 节点。 |
-| Proxy 菜单里找不到 KNGROUP | 检查当前生效的 `🔰 Proxy` 组是否显式包含 `"KNGROUP"`。单独定义 KNGROUP 只会创建这个组。 |
-| Usque 能访问，Surge 不能 | 对照 `rule explain` 的命中规则、最终节点和端口，检查是否有优先匹配的其他规则。 |
+| `address already in use` | 检查占用者。已运行的目标实例可直接复用。若改端口，同步更新应用中的代理端口。 |
+| curl 测试成功，应用打不开站点 | 核对应用的 SOCKS5 地址和端口，确认已开启远程 DNS，且目标站点不在代理例外列表中。 |
 | HTTP 403 或登录反复跳转 | 检查企业账号、Gateway DNS 启动日志、客户端是否传递域名，以及浏览器登录状态。若仍失败，请组织管理员核对设备策略和站点访问权限。 |
 
 更多用法见[英文命令参考](README.md#usage)。实现可参阅[浏览器登录](cmd/login.go)、[策略获取](api/registration.go)、[域名解析](internal/gateway.go)和[进程控制](cmd/control_unix.go)。
