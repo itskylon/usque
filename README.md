@@ -1,6 +1,20 @@
 # usque
 
-🥚➡️🍏🍎
+[中文使用指南](README.zh-CN.md) · [Surge 配置](README.zh-CN.md#surge-分流) · [常见问题](README.zh-CN.md#常见问题) · [English reference](#table-of-contents)
+
+在 Mac 上用浏览器登录 Cloudflare Zero Trust，启动本机 SOCKS5 代理，再由 Surge 决定哪些请求走企业 WARP。这个 Go 版本会在代理启动时读取企业 DNS 策略，支持按端口停止和重启实例。
+
+[![Surge 将公司域名交给 KNGROUP，经本机 Usque 和 WARP 访问企业站点。普通 Proxy 可选 KNGROUP 或订阅节点。](_docs/surge-warp.svg)](_docs/surge-warp.svg)
+
+**日常启动** · 已在本仓库编译并登录过的用户，在项目目录执行下方命令。将 `acme` 换成自己的团队名。首次使用请先看[编译与登录](README.zh-CN.md#首次使用)。
+
+```sh
+./usque -c config-acme.json socks -b 127.0.0.1 -p 11088
+```
+
+在另一个终端进入同一目录，执行 `./usque restart -p 11088` 重启，或 `./usque stop -p 11088` 停止。停止后用上面的启动命令重新运行。
+
+---
 
 Usque is an open-source reimplementation of the Cloudflare WARP client's MASQUE mode. It leverages the [Connect-IP (RFC 9484)](https://datatracker.ietf.org/doc/rfc9484/) protocol and comes with many operation modes including a native tunnel, SOCKS5 and HTTP proxies, and faster TCP-only L4 proxy variants.
 
@@ -51,6 +65,8 @@ Usque is an open-source reimplementation of the Cloudflare WARP client's MASQUE 
   - [Disclaimer](#disclaimer)
 
 ## Installation
+
+For the browser login, automatic Gateway DNS and local process controls described in this fork, [build this repository from source](#building-from-source). The release link below points to the upstream project.
 
 You can download the latest release from the [releases page](https://github.com/Diniboy1123/usque/releases). For now, Android (`arm64`), Linux (`armv5`, `armv6`, `armv7`, `arm64`, `amd64`), Windows (`arm64`, `amd64`, `386`) and Darwin (`arm64`, `amd64`) binaries are provided. **However only the Linux `amd64` binary was tested.** If you have a different platform, you can build from source.
 
