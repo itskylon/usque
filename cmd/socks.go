@@ -259,7 +259,7 @@ var socksCmd = &cobra.Command{
 		var reconnect <-chan struct{}
 		if dial != nil && net.ParseIP(bindAddress).IsLoopback() && username == "" && password == "" && !insecure {
 			profile, _ := cmd.Flags().GetString("config")
-			health, err = loadHealth(profile)
+			health, err = loadHealth(profile, config.AppConfig.Organization)
 			if err != nil {
 				log.Printf("SOCKS health disabled: %v", err)
 			} else if health != nil {

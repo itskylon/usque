@@ -175,6 +175,20 @@ The first check starts after 5 seconds. Each round sends concurrent HTTPS `HEAD 
 
 If all probes fail for three consecutive rounds, Usque replaces the active WARP tunnel while keeping the proxy listener open. Existing connections may break. It checks again after 15 seconds and waits at least 10 minutes between health-triggered reconnects. Checks never fall back to direct access or relaunch an exited process.
 
+### Zero Trust session alerts and reauthentication
+
+With the checks above enabled, `usque status -p 11088` reports connectivity (Health) and observed site challenges (Zero Trust) separately. Two consecutive matching Cloudflare Access challenges or denials on the same host produce a log entry and a macOS notification. A generic 403 never triggers reauthentication. For a Cloudflare-marked 401 or 403 without a Jenkins header, Usque also sends one `GET /` through the same proxy and inspects up to 32 KiB without saving the body.
+
+On macOS, run `usque reauth -p 11088` to open [Cloudflare’s identity refresh page](https://developers.cloudflare.com/cloudflare-one/team-and-resources/devices/cloudflare-one-client/configure/client-sessions/#manually-reauthenticate). To enable automatic opening, keep your hosts in `config-acme.health.json`, add `auto_reauth` and run `usque restart -p 11088`.
+
+```json
+{"hosts":["git.corp.example.com","ci.corp.example.com"],"auto_reauth":true}
+```
+
+Automatic opening is off by default. It requires two consecutive signals pointing to your verified team’s identity refresh page or a change from a normal site response to your team’s Access login redirect. It opens at most once per incident, with a 30-minute cooldown.
+
+Ensure your browser routes the team and identity provider login pages through WARP. Complete any required sign-in or MFA. Usque keeps the existing device and proxy, checks site responses about every 15 seconds for up to five minutes, and resumes normal checks on recovery. Probes have no browser session and cannot confirm user authorization, exact expiry times or alerts visible only in the official client.
+
 ### Registration
 
 There is a handy *(though not too feature-rich)* `register` subcommand that creates a fresh Warp account ready to use. It also takes care of device registration and MASQUE device enrollment. Call this once and it will create a working configuration for future use in modules.

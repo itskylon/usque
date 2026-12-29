@@ -29,6 +29,7 @@ const (
 // the account JSON or process arguments.
 type healthMonitor struct {
 	hosts     []string
+	session   *sessionMonitor
 	reconnect chan struct{}
 	summary   atomic.Value // string read concurrently by the control socket
 
@@ -41,7 +42,7 @@ type healthMonitor struct {
 
 var healthLabel = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 
-func loadHealth(profile string) (*healthMonitor, error) {
+func loadHealth(profile, team string) (*healthMonitor, error) {
 	path := strings.TrimSuffix(profile, ".json") + ".health.json"
 	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
@@ -51,7 +52,8 @@ func loadHealth(profile string) (*healthMonitor, error) {
 		return nil, err
 	}
 	var cfg struct {
-		Hosts []string `json:"hosts"`
+		Hosts      []string `json:"hosts"`
+		AutoReauth bool     `json:"auto_reauth"`
 	}
 	if json.Unmarshal(data, &cfg) != nil || len(cfg.Hosts) == 0 || len(cfg.Hosts) > 8 {
 		return nil, fmt.Errorf("%s: expected 1 to 8 HTTPS hostnames in hosts", path)
@@ -69,6 +71,7 @@ func loadHealth(profile string) (*healthMonitor, error) {
 		}
 		h.hosts = append(h.hosts, host)
 	}
+	h.session = newSessionMonitor(team, len(h.hosts), cfg.AutoReauth)
 	h.summary.Store("waiting for first check")
 	return h, nil
 }
@@ -88,7 +91,10 @@ func healthClient(addr string) *http.Client {
 
 // Any HTTP response (including a login redirect or an anonymous 403) proves
 // that DNS, TCP and TLS worked. Do not follow login flows or log request data.
-func (h *healthMonitor) probe(ctx context.Context, client *http.Client) []int {
+func (h *healthMonitor) probe(ctx context.Context, client *http.Client) ([]int, []accessSignal) {
+	ctx, cancel := context.WithTimeout(ctx, healthTimeout)
+	defer cancel()
+	signals := make([]accessSignal, len(h.hosts))
 	codes := make([]int, len(h.hosts))
 	var wg sync.WaitGroup
 	for i, host := range h.hosts {
@@ -103,10 +109,13 @@ func (h *healthMonitor) probe(ctx context.Context, client *http.Client) []int {
 			}
 			_ = resp.Body.Close()
 			codes[i] = resp.StatusCode
+			if h.session != nil {
+				signals[i] = classifyAccess(ctx, client, h.session.team, host, resp)
+			}
 		})
 	}
 	wg.Wait()
-	return codes
+	return codes, signals
 }
 
 func (h *healthMonitor) record(now time.Time, codes []int) time.Duration {
@@ -156,6 +165,10 @@ func (h *healthMonitor) record(now time.Time, codes []int) time.Duration {
 
 func (h *healthMonitor) run(ctx context.Context, client *http.Client) {
 	defer client.CloseIdleConnections()
+	var refresh <-chan struct{}
+	if h.session != nil {
+		refresh = h.session.wake
+	}
 	// Allow the listener to enter its accept loop before the first request.
 	timer := time.NewTimer(5 * time.Second)
 	defer timer.Stop()
@@ -163,12 +176,19 @@ func (h *healthMonitor) run(ctx context.Context, client *http.Client) {
 		select {
 		case <-ctx.Done():
 			return
+		case <-refresh:
+			timer.Reset(verifyInterval)
 		case <-timer.C:
-			codes := h.probe(ctx, client)
+			codes, signals := h.probe(ctx, client)
 			if ctx.Err() != nil {
 				return
 			}
-			timer.Reset(h.record(time.Now(), codes))
+			now := time.Now()
+			next := h.record(now, codes)
+			if h.session != nil {
+				next = h.session.observe(ctx, now, signals, next)
+			}
+			timer.Reset(next)
 		}
 	}
 }

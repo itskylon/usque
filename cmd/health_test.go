@@ -21,7 +21,7 @@ import (
 
 func TestHealthProfile(t *testing.T) {
 	base := filepath.Join(t.TempDir(), "work")
-	h, err := loadHealth(base + ".json")
+	h, err := loadHealth(base+".json", "acme")
 	if err != nil || h != nil {
 		t.Fatal("monitor must be opt-in")
 	}
@@ -35,14 +35,14 @@ func TestHealthProfile(t *testing.T) {
 		if err := os.WriteFile(base+".health.json", []byte(data), 0600); err != nil {
 			t.Fatal(err)
 		}
-		if h, err = loadHealth(base + ".json"); err == nil || h != nil {
+		if h, err = loadHealth(base+".json", "acme"); err == nil || h != nil {
 			t.Fatalf("accepted invalid profile %s", data)
 		}
 	}
 	if err := os.WriteFile(base+".health.json", []byte(`{"hosts":["Git.example.com","ci.example.com"]}`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	h, err = loadHealth(base + ".json")
+	h, err = loadHealth(base+".json", "acme")
 	if err != nil || !slices.Equal(h.hosts, []string{"git.example.com", "ci.example.com"}) || cap(h.reconnect) != 0 {
 		t.Fatalf("unexpected monitor: %v, %v", h, err)
 	}
@@ -108,7 +108,7 @@ func TestHealthThroughSOCKS(t *testing.T) {
 	for _, code := range []int{302, 403} {
 		done := make(chan error, 1)
 		go func() { done <- serveHealthProbe(ln, server.TLS, code) }()
-		got := h.probe(t.Context(), client)
+		got, _ := h.probe(t.Context(), client)
 		if got[0] != code {
 			t.Fatalf("expected HTTP %d, got %v", code, got)
 		}
@@ -117,7 +117,7 @@ func TestHealthThroughSOCKS(t *testing.T) {
 		}
 	}
 	_ = ln.Close()
-	if got := h.probe(t.Context(), client); got[0] != 0 {
+	if got, _ := h.probe(t.Context(), client); got[0] != 0 {
 		t.Fatalf("unexpected response with proxy offline: %v", got)
 	}
 }

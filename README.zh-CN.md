@@ -96,6 +96,20 @@ ln -s "$PWD/config-acme.json" "$HOME/.config/usque/config.json"
 - 收到任何 HTTP 响应都算网络连通，包括登录跳转和 403。这项检查无法判断账号是否有访问权限。
 - 所有站点连续 3 轮都无响应时重建当前 WARP 隧道，保留本机监听，已有连接可能中断。15 秒后复测，两次主动重连至少间隔 10 分钟。检查不会改走直连，也不会拉起已退出的进程。
 
+### 企业会话提醒与重新认证
+
+启用上述健康检查后，`usque status -p 11088` 会分别显示网络连通性（Health）和企业站点的认证提示（Zero Trust）。同一站点连续两次出现相同的 Cloudflare Access 登录或拒绝提示时，Usque 会写日志并在 macOS 上发送通知。普通 403 不会触发重新认证。对于带 Cloudflare 标识且没有 Jenkins 标识的 401 或 403，Usque 会额外通过同一代理请求一次 `GET /`，最多读取 32 KiB，不保存响应正文。
+
+在 macOS 上运行 `usque reauth -p 11088` 可手动打开[官方重新认证页面](https://developers.cloudflare.com/cloudflare-one/team-and-resources/devices/cloudflare-one-client/configure/client-sessions/#manually-reauthenticate)。如需自动打开，请在原来的 `config-acme.health.json` 中保留站点列表并加入 `auto_reauth`，再执行 `usque restart -p 11088`。
+
+```json
+{"hosts":["git.corp.example.com","ci.corp.example.com"],"auto_reauth":true}
+```
+
+自动打开默认关闭。仅当站点明确要求刷新本组织身份，或原本正常响应的站点变为本组织的 Access 登录跳转时，才会在连续两次检测后打开。每次异常最多自动打开一次，两次自动打开至少间隔 30 分钟。
+
+浏览器使用已验证的组织域名。请确保浏览器通过 WARP 访问组织和身份提供商的登录页面，并按要求完成验证。Usque 保留原设备和代理连接，打开浏览器后约每 15 秒复测，最长 5 分钟，恢复后回到常规检查频率。探测不读取浏览器登录态，无法确认个人权限、准确过期时间或仅在官方客户端显示的过期提示。
+
 ## 代理设置
 
 ### 按域名分流

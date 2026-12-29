@@ -25,12 +25,13 @@ import (
 // Only the running process knows its argv. Never save flags (including
 // passwords), accept a replacement command, or signal a PID from a file.
 type instance struct {
-	PID    int
-	Mode   string
-	Config string
-	Port   int
-	Bind   string
-	Health string `json:",omitempty"`
+	PID     int
+	Mode    string
+	Config  string
+	Port    int
+	Bind    string
+	Health  string `json:",omitempty"`
+	Session string `json:",omitempty"`
 }
 
 func controlDir() (string, error) {
@@ -110,6 +111,9 @@ func (i instance) listen(cmd *cobra.Command, health *healthMonitor) (func(), err
 				snapshot := i
 				if health != nil {
 					snapshot.Health, _ = health.summary.Load().(string)
+					if health.session != nil {
+						snapshot.Session = health.session.status()
+					}
 				}
 				if err := json.NewEncoder(conn).Encode(snapshot); err != nil {
 					return
@@ -120,6 +124,16 @@ func (i instance) listen(cmd *cobra.Command, health *healthMonitor) (func(), err
 				}
 				defer action.Unlock()
 				switch op {
+				case "reauth\n":
+					if health == nil || health.session == nil {
+						_, _ = fmt.Fprintln(conn, "requires an active Zero Trust SOCKS health monitor")
+						return
+					}
+					if err := health.session.manual(cmd.Context()); err != nil {
+						_, _ = fmt.Fprintln(conn, err)
+						return
+					}
+					_, _ = fmt.Fprintln(conn, "ok")
 				case "stop\n":
 					_ = ln.Close()
 					_, _ = fmt.Fprintln(conn, "ok")
@@ -204,6 +218,9 @@ func newControlCommand(op string) *cobra.Command {
 			return controlInstance(cmd, filter)
 		},
 	}
+	if op == "reauth" {
+		command.Short = "Open Cloudflare identity refresh for a monitored Zero Trust proxy (macOS)"
+	}
 	if op == "status" {
 		command.Short = "Show running Usque instances and their listeners"
 	}
@@ -271,6 +288,9 @@ func controlInstance(cmd *cobra.Command, filter instance) error {
 			if info.Health != "" {
 				cmd.Printf("  Health: %s\n", info.Health)
 			}
+			if info.Session != "" {
+				cmd.Printf("  Zero Trust: %s\n", info.Session)
+			}
 			listed = true
 			continue
 		}
@@ -290,6 +310,9 @@ func controlInstance(cmd *cobra.Command, filter instance) error {
 	if target == nil {
 		return errors.New("no running Usque instance matches; start the service with this version first")
 	}
+	if cmd.Name() == "reauth" && selected.Session == "" {
+		return errors.New("reauth requires a monitored Zero Trust SOCKS proxy running this version")
+	}
 	// Act on the same connection we selected, even if the PID is reused.
 	_ = target.SetDeadline(time.Now().Add(5 * time.Second))
 	if _, err := fmt.Fprintln(target, cmd.Name()); err != nil {
@@ -301,6 +324,10 @@ func controlInstance(cmd *cobra.Command, filter instance) error {
 	}
 	if string(response) != "ok\n" {
 		return fmt.Errorf("%s failed: %s", cmd.Name(), strings.TrimSpace(strings.TrimPrefix(string(response), "ok\n")))
+	}
+	if cmd.Name() == "reauth" {
+		cmd.Println("Opened Cloudflare identity refresh. Complete sign-in in the browser. Check site responses with usque status.")
+		return nil
 	}
 	if cmd.Name() == "stop" {
 		cmd.Printf("Stopped %s (PID %d)\n", selected.Mode, selected.PID)
