@@ -255,7 +255,22 @@ var socksCmd = &cobra.Command{
 			return err
 		}
 
-		go api.MaintainTunnel(context.Background(), api.MaintainTunnelConfig{
+		var health *healthMonitor
+		var reconnect <-chan struct{}
+		if dial != nil && net.ParseIP(bindAddress).IsLoopback() && username == "" && password == "" && !insecure {
+			profile, _ := cmd.Flags().GetString("config")
+			health, err = loadHealth(profile)
+			if err != nil {
+				log.Printf("SOCKS health disabled: %v", err)
+			} else if health != nil {
+				reconnect = health.reconnect
+			}
+		}
+
+		ctx, cancel := context.WithCancel(cmd.Context())
+		defer cancel()
+		go api.MaintainTunnel(ctx, api.MaintainTunnelConfig{
+			Reconnect:         reconnect,
 			TLSConfig:         tlsConfig,
 			KeepalivePeriod:   keepalivePeriod,
 			InitialPacketSize: initialPacketSize,
@@ -280,16 +295,21 @@ var socksCmd = &cobra.Command{
 		}
 
 		server, err := internal.NewSOCKS5Server(internal.SOCKS5Config{
-			OnListening: func(addr net.Addr) func() { return startControl(cmd, addr) },
-			Addr:        net.JoinHostPort(bindAddress, port),
-			Username:    username,
-			Password:    password,
-			Resolver:    resolver,
-			TunNet:      tunNet,
-			DialTCP:     dial,
-			DialUDP:     dial,
-			UDPTimeout:  udpTimeout,
-			Logger:      log.New(internal.NewTZStampWriter(os.Stderr), "socks5: ", 0),
+			OnListening: func(addr net.Addr) func() {
+				if health != nil {
+					go health.run(ctx, healthClient(addr.String()))
+				}
+				return startMonitoredControl(cmd, addr, health)
+			},
+			Addr:       net.JoinHostPort(bindAddress, port),
+			Username:   username,
+			Password:   password,
+			Resolver:   resolver,
+			TunNet:     tunNet,
+			DialTCP:    dial,
+			DialUDP:    dial,
+			UDPTimeout: udpTimeout,
+			Logger:     log.New(internal.NewTZStampWriter(os.Stderr), "socks5: ", 0),
 		})
 		if err != nil {
 			cmd.Printf("Failed to create SOCKS proxy: %v\n", err)

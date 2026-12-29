@@ -9,10 +9,11 @@
 **日常启动** · 已在本仓库编译并登录过的用户，在项目目录执行下方命令。将 `acme` 换成自己的团队名。首次使用请先看[编译与登录](README.zh-CN.md#首次使用)。
 
 ```sh
-./usque -c config-acme.json socks -b 127.0.0.1 -p 11088
+./usque start -c config-acme.json
+./usque status
 ```
 
-在另一个终端进入同一目录，执行 `./usque restart -p 11088` 重启，或 `./usque stop -p 11088` 停止。停止后用上面的启动命令重新运行。
+默认在后台监听 `127.0.0.1:11088`。用 `./usque logs` 查看日志，`./usque restart` 重启，`./usque stop` 停止。参阅[一次性设置](README.zh-CN.md#启动与停止)，从任意目录执行 `usque start`。
 
 ---
 
@@ -141,9 +142,13 @@ On macOS, use [browser login](#zerotrust-support) for a Zero Trust organization.
 
 ### Stop and restart
 
-On macOS and Linux, run the following from another terminal as the same user who started Usque:
+On macOS and Linux, use the same OS account for all commands. `start` launches the existing SOCKS5 service in the background on `127.0.0.1:11088`. It reads `~/.config/usque/config.json` by default, independent of the working directory. Use `-c` to select another profile. `start` and `logs` accept `-p` to select a different port.
 
 ```shell
+./usque start -c config-acme.json
+./usque status                  # List managed instances, PIDs, listeners and profiles
+./usque logs --follow=false     # Last 50 lines for port 11088
+./usque logs                    # Follow the log until Ctrl+C
 ./usque restart                 # Restart the only running instance
 ./usque restart -p 11088        # Select a proxy by listening port
 ./usque -c config-acme.json stop  # Select a service by profile
@@ -152,9 +157,23 @@ On macOS and Linux, run the following from another terminal as the same user who
 
 Use one command at a time. With multiple matches, specify `-p`, `-c` or `--pid` to select exactly one instance. Filters can be combined. Only services launched with this version are discoverable. Start an older service once with the new binary before using these commands.
 
-Restart replaces the running process in place with the original arguments, working directory and PID. It drops active connections, reloads the configuration and refreshes automatic Gateway DNS. A stopped service must be started again with its original service command. For proxies, a successful restart confirms that the listener is back. Test a request separately to check upstream connectivity.
+Restart replaces the running process in place with the original arguments, working directory and PID. It drops active connections, reloads the configuration and refreshes automatic Gateway DNS. After stopping a background proxy, use the same `start` command again. Logs are appended by port under the private control directory and can be read after stopping. For proxies, a successful restart confirms that the listener is back. Test a request separately to check upstream connectivity.
 
 Control uses a private Unix socket under the user's cache directory. It does not store passwords or command lines. If that directory is unavailable, the service logs a warning and can still run in the foreground.
+
+### Optional tunnel health checks
+
+For a `socks` profile using automatic Zero Trust Gateway DNS, place a sibling file named `config-acme.health.json` next to `config-acme.json`. Choose 1–8 HTTPS hostnames you are permitted to probe. Checks require a loopback IP listener, no SOCKS credentials and normal certificate verification. They are off by default.
+
+```json
+{"hosts":["git.corp.example.com","ci.corp.example.com"]}
+```
+
+Run `usque restart -p 11088` to load changes. Inspect the latest result and counters with `usque status` and transitions with `usque logs`. Remove the health file and restart to disable. Invalid settings log a warning and leave the proxy running without checks.
+
+The first check starts after 5 seconds. Each round sends concurrent HTTPS `HEAD /` requests through this SOCKS listener with remote DNS, an 8-second timeout, no credentials and no redirect following. Any HTTP response, including a 302 or 403, proves connectivity. This does not test user authorization. The next round starts one minute after the previous one finishes.
+
+If all probes fail for three consecutive rounds, Usque replaces the active WARP tunnel while keeping the proxy listener open. Existing connections may break. It checks again after 15 seconds and waits at least 10 minutes between health-triggered reconnects. Checks never fall back to direct access or relaunch an exited process.
 
 ### Registration
 

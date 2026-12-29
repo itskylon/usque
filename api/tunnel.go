@@ -168,8 +168,11 @@ type MaintainTunnelConfig struct {
 	Device            TunnelDevice
 	MTU               int
 	ReconnectDelay    time.Duration
-	AlwaysReconnect   bool
-	UseHTTP2          bool
+	// Reconnect accepts a request to replace an active tunnel without
+	// restarting its proxy listener. Send only while a receiver is ready.
+	Reconnect       <-chan struct{}
+	AlwaysReconnect bool
+	UseHTTP2        bool
 	// OnConnect is a path to an executable run after every successful tunnel
 	// connect. It is exec'd directly (no shell, no args) and runs fire-and-forget.
 	OnConnect string
@@ -257,16 +260,20 @@ func MaintainTunnel(ctx context.Context, cfg MaintainTunnelConfig) {
 	}
 
 	packetBufferPool := NewNetBuffer(cfg.MTU + datagramContextIDHeadroom)
+	var readMu sync.Mutex // serializes a parked TUN reader across cycles
+	var requested bool
 
 	for {
 		if ctx.Err() != nil {
 			return
 		}
 
-		if !cfg.AlwaysReconnect {
+		if !cfg.AlwaysReconnect && !requested {
 			log.Println("Tunnel idle. Waiting for outbound activity before reconnecting...")
 			buf := packetBufferPool.Get()
+			readMu.Lock()
 			n, err := cfg.Device.ReadPacket(buf[datagramContextIDHeadroom:])
+			readMu.Unlock()
 			if err != nil {
 				packetBufferPool.Put(buf)
 				log.Printf("Failed to read from TUN device while waiting for activity: %v", err)
@@ -279,6 +286,7 @@ func MaintainTunnel(ctx context.Context, cfg MaintainTunnelConfig) {
 			log.Printf("Detected outbound activity (%d bytes). Reconnecting...", n)
 		}
 
+		requested = false
 		log.Printf("Establishing MASQUE connection to %s", cfg.Endpoint)
 		udpConn, tr, ipConn, rsp, err := ConnectTunnel(
 			ctx,
@@ -331,7 +339,6 @@ func MaintainTunnel(ctx context.Context, cfg MaintainTunnelConfig) {
 		errChan := make(chan error, 3)
 		pumpCtx, cancelPumps := context.WithCancel(ctx)
 		var wg sync.WaitGroup
-		var readMu sync.Mutex
 
 		var sendFeedback func([]byte)
 		if _, ok := cfg.Device.(*NetstackAdapter); ok {
@@ -347,6 +354,11 @@ func MaintainTunnel(ctx context.Context, cfg MaintainTunnelConfig) {
 				}
 				buf := packetBufferPool.Get()
 				readMu.Lock()
+				if pumpCtx.Err() != nil {
+					readMu.Unlock()
+					packetBufferPool.Put(buf)
+					return
+				}
 				n, err := cfg.Device.ReadPacket(buf[datagramContextIDHeadroom:])
 				readMu.Unlock()
 				if err != nil {
@@ -409,8 +421,12 @@ func MaintainTunnel(ctx context.Context, cfg MaintainTunnelConfig) {
 			}
 		}()
 
-		err = <-errChan
-		log.Printf("Tunnel connection lost: %v. Reconnecting...", err)
+		requested, err = waitTunnelEvent(ctx, errChan, cfg.Reconnect)
+		if requested {
+			log.Print("Health check requested a new MASQUE tunnel")
+		} else if ctx.Err() == nil {
+			log.Printf("Tunnel connection lost: %v. Reconnecting...", err)
+		}
 
 		if cfg.OnDisconnect != "" {
 			env := cloneHookEnv(cfg.HookEnv)
@@ -441,6 +457,23 @@ func MaintainTunnel(ctx context.Context, cfg MaintainTunnelConfig) {
 		}
 		if sleepErr := sleepCtx(ctx, cfg.ReconnectDelay); sleepErr != nil {
 			return
+		}
+	}
+}
+
+// A closed request channel disables monitoring without restarting the tunnel.
+func waitTunnelEvent(ctx context.Context, failures <-chan error, reconnect <-chan struct{}) (bool, error) {
+	for {
+		select {
+		case err := <-failures:
+			return false, err
+		case _, ok := <-reconnect:
+			if ok {
+				return true, nil
+			}
+			reconnect = nil
+		case <-ctx.Done():
+			return false, ctx.Err()
 		}
 	}
 }

@@ -31,7 +31,7 @@ CGO_ENABLED=0 go build -ldflags="-s -w" -o usque .
 ./usque --help
 ```
 
-确认帮助中有 `login`、`stop` 和 `restart`。如果已经克隆，请在已有项目目录中编译。上游发布的二进制文件可能没有这些命令。
+确认帮助中有 `login`、`start`、`status`、`logs`、`stop` 和 `restart`。如果已经克隆，请在已有项目目录中编译。上游发布的二进制文件可能没有这些命令。
 
 ### 登录企业账号
 
@@ -50,29 +50,51 @@ CGO_ENABLED=0 go build -ldflags="-s -w" -o usque .
 ./usque -c config-acme.json account info | grep -E '^(Type|Organization):'
 ```
 
-确认 `Type` 为 `team`，并核对返回的组织名。后续启动也要带上同一个 `-c`。省略时默认读取当前目录的 `config.json`，可能是个人账号。
+确认 `Type` 为 `team`，并核对返回的组织名。前台命令 `socks` 省略 `-c` 时读取当前目录的 `config.json`，可能是个人账号。后台命令 `start` 的默认配置见下文。
 
 > [!IMPORTANT]
 > 配置文件含设备私钥和访问令牌，请保留在本机并限制为本人可读写。不要上传配置、登录回调链接或完整账号输出。登录命令会注册新设备，不会覆盖已有文件。需要另外注册时可用 `./usque login acme -c config-acme-2.json`。
 
 ## 启动与停止
 
-在项目目录中执行以下命令，让代理只监听本机的 `127.0.0.1:11088`。
+在项目目录执行 `./usque start -c config-acme.json` 即可后台启动，默认只监听本机 `127.0.0.1:11088`。关掉终端后服务继续运行。需要前台调试时，可改用 `./usque -c config-acme.json socks -b 127.0.0.1 -p 11088`。
+
+**一次性设置**　如果希望从任意目录使用短命令，请先确认 `~/.local/bin` 在 `PATH` 中。在项目目录中创建两个符号链接，替换示例团队名。若目标已存在，请先核对原有配置。
 
 ```sh
-./usque -c config-acme.json socks -b 127.0.0.1 -p 11088
+mkdir -p "$HOME/.local/bin" "$HOME/.config/usque"
+ln -s "$PWD/usque" "$HOME/.local/bin/usque"
+ln -s "$PWD/config-acme.json" "$HOME/.config/usque/config.json"
 ```
 
-这条命令在前台运行。保留终端窗口，另开终端进入项目目录执行检查或管理命令。已在后台运行的实例无需重复启动。
-
-| 目的 | 命令 |
+| 命令 | 用途 |
 | --- | --- |
-| 查看端口和进程 | `lsof -nP -iTCP:11088 -sTCP:LISTEN` |
-| 重启正在运行的代理 | `./usque restart -p 11088` |
-| 停止代理 | `./usque stop -p 11088` |
-| 按配置选择实例 | `./usque -c config-acme.json restart` |
+| `usque start` | 后台启动，读取 `~/.config/usque/config.json`，不读取当前目录的配置 |
+| `usque status` | 列出可管理的实例、进程号、监听地址和配置路径 |
+| `usque logs` | 显示最近 50 行并实时跟踪，按 Ctrl+C 退出查看，代理继续运行 |
+| `usque logs -n 10 --follow=false` | 只查看最后 10 行 |
+| `usque restart` | 按原参数重启，重新读取配置和企业 DNS 策略，已有连接会断开 |
+| `usque stop` | 停止代理，之后可再次执行 `usque start` |
 
-`stop` 和 `restart` 支持 macOS 与 Linux，须由启动服务的同一系统用户执行。只有一个可管理实例时可省略 `-p`，有多个时可结合 `-p`、`-c` 或 `--pid` 定位。重启会断开已有连接，沿用原参数并重新读取配置与企业 DNS 策略。**已停止的代理要用上面的 `socks` 命令重新启动。**
+这组命令适用于 macOS 和 Linux，请用启动代理的同一系统用户运行。启动成功表示本机已监听，访问企业站点请按[验证连接](#验证连接)实测。后台日志按端口追加到用户缓存下的 `usque-control/socks-端口.log`，停止后仍可查看。
+
+换端口可用 `usque start -p 11089`，用 `usque logs -p 11089` 查看对应日志。存在多个实例时，`status`、`stop` 和 `restart` 可用 `-p`、`-c` 或 `--pid` 筛选。停止和重启仅允许匹配一个实例。
+
+### 自动健康检查与重连
+
+使用自动企业 DNS 的 `socks` 服务可单独启用健康检查。仅适用于监听本机回环 IP、未设置 SOCKS 用户名密码且开启证书校验的实例。默认关闭。
+
+例如，使用 `config-acme.json` 时，在同一目录创建 `config-acme.health.json`，将示例域名换成 1 到 8 个允许定期探测的 HTTPS 主机名。
+
+```json
+{"hosts":["git.corp.example.com","ci.corp.example.com"]}
+```
+
+执行 `usque restart -p 11088` 加载配置。用 `usque status` 查看最近一次结果、连续失败轮数和重连次数，用 `usque logs` 查看状态变化。移除健康检查文件并重启即可关闭。配置无效时代理继续运行，日志会提示检查已禁用。
+
+- 启动约 5 秒后首次检查，每轮结束 1 分钟后再查。各站点并行通过本机 SOCKS5 和企业 DNS 请求 `HEAD /`，超时 8 秒，不带登录凭据，不跟随跳转。
+- 收到任何 HTTP 响应都算网络连通，包括登录跳转和 403。这项检查无法判断账号是否有访问权限。
+- 所有站点连续 3 轮都无响应时重建当前 WARP 隧道，保留本机监听，已有连接可能中断。15 秒后复测，两次主动重连至少间隔 10 分钟。检查不会改走直连，也不会拉起已退出的进程。
 
 ## 代理设置
 

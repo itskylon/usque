@@ -26,6 +26,7 @@ go.work.sum
 
 # Usque specific
 config*.json*
+*.health.json
 usque
 usque.exe
 dist/.vscode/

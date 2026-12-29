@@ -29,6 +29,8 @@ type instance struct {
 	Mode   string
 	Config string
 	Port   int
+	Bind   string
+	Health string `json:",omitempty"`
 }
 
 func controlDir() (string, error) {
@@ -53,15 +55,20 @@ func controlDir() (string, error) {
 // Called after binding the service. A read-only home must not prevent normal
 // use of the proxy (for example in an unprivileged container).
 func startControl(cmd *cobra.Command, addr net.Addr) func() {
+	return startMonitoredControl(cmd, addr, nil)
+}
+
+func startMonitoredControl(cmd *cobra.Command, addr net.Addr, health *healthMonitor) func() {
 	path, _ := cmd.Flags().GetString("config")
 	profile, err := filepath.Abs(path)
 	if err == nil {
 		info := instance{PID: os.Getpid(), Mode: cmd.Name(), Config: profile}
 		if tcp, ok := addr.(*net.TCPAddr); ok {
 			info.Port = tcp.Port
+			info.Bind = tcp.IP.String()
 		}
 		var closeControl func()
-		closeControl, err = info.listen(cmd)
+		closeControl, err = info.listen(cmd, health)
 		if err == nil {
 			return closeControl
 		}
@@ -70,7 +77,7 @@ func startControl(cmd *cobra.Command, addr net.Addr) func() {
 	return func() {}
 }
 
-func (i instance) listen(cmd *cobra.Command) (func(), error) {
+func (i instance) listen(cmd *cobra.Command, health *healthMonitor) (func(), error) {
 	dir, err := controlDir()
 	if err != nil {
 		return nil, err
@@ -100,7 +107,11 @@ func (i instance) listen(cmd *cobra.Command) (func(), error) {
 			go func() {
 				defer func() { _ = conn.Close() }()
 				_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
-				if err := json.NewEncoder(conn).Encode(i); err != nil {
+				snapshot := i
+				if health != nil {
+					snapshot.Health, _ = health.summary.Load().(string)
+				}
+				if err := json.NewEncoder(conn).Encode(snapshot); err != nil {
 					return
 				}
 				op, err := bufio.NewReader(io.LimitReader(conn, 16)).ReadString('\n')
@@ -193,13 +204,16 @@ func newControlCommand(op string) *cobra.Command {
 			return controlInstance(cmd, filter)
 		},
 	}
+	if op == "status" {
+		command.Short = "Show running Usque instances and their listeners"
+	}
 	command.Flags().IntVarP(&filter.Port, "port", "p", 0, "Select by local proxy port")
 	command.Flags().IntVar(&filter.PID, "pid", 0, "Select by Usque process ID")
 	return command
 }
 
 func init() {
-	rootCmd.AddCommand(newControlCommand("stop"), newControlCommand("restart"))
+	rootCmd.AddCommand(newControlCommand("stop"), newControlCommand("restart"), newControlCommand("status"))
 }
 
 func openInstance(path string) (net.Conn, instance, error) {
@@ -225,6 +239,7 @@ func controlInstance(cmd *cobra.Command, filter instance) error {
 	if err != nil {
 		return err
 	}
+	var listed bool
 	var target net.Conn
 	var selected instance
 	var socket string
@@ -246,12 +261,31 @@ func controlInstance(cmd *cobra.Command, filter instance) error {
 			_ = conn.Close()
 			continue
 		}
+		if cmd.Name() == "status" {
+			_ = conn.Close()
+			cmd.Printf("Running %s (PID %d", info.Mode, info.PID)
+			if info.Port != 0 {
+				cmd.Printf(", listening %s", net.JoinHostPort(info.Bind, fmt.Sprint(info.Port)))
+			}
+			cmd.Printf(")  %s\n", info.Config)
+			if info.Health != "" {
+				cmd.Printf("  Health: %s\n", info.Health)
+			}
+			listed = true
+			continue
+		}
 		if target != nil {
 			_ = conn.Close()
 			return fmt.Errorf("multiple Usque instances match (PIDs %d and %d); specify -p, -c or --pid", selected.PID, info.PID)
 		}
 		target, selected, socket = conn, info, path
 		defer func() { _ = target.Close() }()
+	}
+	if cmd.Name() == "status" {
+		if !listed {
+			cmd.Println("No running Usque instance matches.")
+		}
+		return nil
 	}
 	if target == nil {
 		return errors.New("no running Usque instance matches; start the service with this version first")

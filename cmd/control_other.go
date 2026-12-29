@@ -9,3 +9,5 @@ import (
 )
 
 func startControl(*cobra.Command, net.Addr) func() { return func() {} }
+
+func startMonitoredControl(*cobra.Command, net.Addr, *healthMonitor) func() { return func() {} }
