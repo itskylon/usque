@@ -12,7 +12,7 @@ fi
 
 root=$(cd "$(dirname "$0")" && pwd)
 archive="$root/packages/usque-macos-universal.zip"
-sha256=4a495167460f90b7c129f68133d973e8107081fcc07b5ac77c2fe9eb918ea1d1
+sha256=c76e1a32f3f66365429bc720600fa6b089198c305cd5b6ad2245e5cdb90a227f
 if [[ $(shasum -a 256 < "$archive") != "$sha256  -" ]]; then
     echo '安装包校验失败，请重新下载。' >&2
     exit 1
@@ -31,7 +31,20 @@ if [[ -d "$bin/usque" || -L "$bin/usque" ]]; then
     echo "请先检查已有的目录或符号链接 $bin/usque，安装已停止。" >&2
     exit 1
 fi
-mv -f "$tmp/usque" "$bin/usque"
+if [[ -x "$bin/usque" ]] && "$bin/usque" update --help >/dev/null 2>&1; then
+    # Never overwrite an installed release with the older bootstrap build.
+    "$bin/usque" update
+else
+    if [[ -f "$bin/usque" ]]; then
+        backup=$(mktemp "$bin/.usque-legacy.XXXXXXXX")
+        cp -p "$bin/usque" "$backup"
+        echo "已备份旧版到 ${backup}。旧版代理可在安装后用 usque restart 单独重启。"
+    fi
+    mv -f "$tmp/usque" "$bin/usque"
+    if ! "$bin/usque" update; then
+        echo '自动获取正式版失败，稍后可运行 usque update 重试。' >&2
+    fi
+fi
 
 rc="${ZDOTDIR:-$HOME}/.zshrc"
 line='export PATH="$HOME/.local/bin:$PATH"'

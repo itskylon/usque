@@ -37,6 +37,10 @@ func init() {
 	}
 	logs.Flags().BoolP("follow", "f", true, "Follow new entries; use --follow=false for a snapshot")
 	logs.Flags().UintP("lines", "n", 50, "Number of recent lines to display")
+	logs.Flags().Bool("plain", false, "Show original lines without colors or grouping (secrets stay masked)")
+	logs.Flags().Bool("error", false, "Only show failures")
+	logs.Flags().Bool("dns", false, "Only show DNS events")
+	logs.Flags().Bool("warp", false, "Only show tunnel events")
 	rootCmd.AddCommand(start, logs)
 }
 
@@ -50,6 +54,10 @@ func backgroundPaths(cmd *cobra.Command) (int, string, error) {
 		return 0, "", err
 	}
 	return port, filepath.Join(dir, fmt.Sprintf("socks-%d.log", port)), nil
+}
+
+func backgroundArgs(profile string, port int) []string {
+	return []string{"-c", profile, "socks", "-b", "127.0.0.1", "-p", strconv.Itoa(port)}
 }
 
 func startBackground(cmd *cobra.Command, _ []string) error {
@@ -99,7 +107,7 @@ func startBackground(cmd *cobra.Command, _ []string) error {
 	}
 	defer func() { _ = logFile.Close() }()
 
-	child := exec.Command(exe, "-c", profile, "socks", "-b", "127.0.0.1", "-p", strconv.Itoa(port))
+	child := exec.Command(exe, backgroundArgs(profile, port)...)
 	child.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	child.Stdout, child.Stderr = logFile, logFile
 	child.Dir = filepath.Dir(logPath)
@@ -137,25 +145,4 @@ func startBackground(cmd *cobra.Command, _ []string) error {
 			}
 		}
 	}
-}
-
-func showLogs(cmd *cobra.Command, _ []string) error {
-	port, path, err := backgroundPaths(cmd)
-	if err != nil {
-		return err
-	}
-	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("no background log for port %d yet; run usque start first", port)
-	} else if err != nil {
-		return err
-	}
-	lines, _ := cmd.Flags().GetUint("lines")
-	follow, _ := cmd.Flags().GetBool("follow")
-	args := []string{"-n", fmt.Sprint(lines)}
-	if follow {
-		args = append(args, "-f")
-	}
-	tail := exec.CommandContext(cmd.Context(), "tail", append(args, path)...)
-	tail.Stdout, tail.Stderr = cmd.OutOrStdout(), cmd.ErrOrStderr()
-	return tail.Run()
 }

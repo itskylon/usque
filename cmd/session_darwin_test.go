@@ -24,7 +24,7 @@ func TestSessionControl(t *testing.T) {
 	opened := make(chan string, 1)
 	h.session.open = func(_ context.Context, target string) error { opened <- target; return nil }
 	i := instance{PID: os.Getpid(), Mode: "socks", Port: 11088, Bind: "127.0.0.1"}
-	closeControl, err := i.listen(server, h)
+	closeControl, err := i.listen(server, h, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

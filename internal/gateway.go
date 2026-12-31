@@ -86,6 +86,14 @@ func NewGatewayDialer(host string, ips []netip.Addr, ipv4, ipv6 bool, timeout ti
 	}, nil
 }
 
+// URL returns the verified Gateway endpoint used for DoH requests.
+func (g *GatewayDialer) URL() string { return g.url }
+
+// CloseIdleConnections drops pooled DoH connections without interrupting active requests.
+func (g *GatewayDialer) CloseIdleConnections() {
+	g.client.CloseIdleConnections()
+}
+
 // DialContext accepts a proxy destination, preserving literal IPs and ports.
 // Try IPv4 first so an IPv4-only private hostname needs just one DoH exchange.
 func (g *GatewayDialer) DialContext(ctx context.Context, network, address string) (net.Conn, error) {

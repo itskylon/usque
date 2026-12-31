@@ -248,16 +248,19 @@ var httpProxyCmd = &cobra.Command{
 		}
 		defer func() { _ = tunDev.Close() }()
 
-		dial, err := gatewayDial(cmd, dnsTimeout, !tunnelIPv4, !tunnelIPv6, tunNet.DialContext)
+		policy, err := newGatewayPolicy(cmd, dnsTimeout, !tunnelIPv4, !tunnelIPv6, tunNet.DialContext)
 		if err != nil {
 			return err
 		}
+		dial := policy.dial()
 		if dial == nil {
 			resolver := internal.GetProxyResolver(localDNS, systemDNS, tunNet, dnsAddrs, dnsTimeout)
 			dial = httpResolverDial(resolver, tunNet.DialContext)
 		}
 
-		go api.MaintainTunnel(context.Background(), api.MaintainTunnelConfig{
+		ctx, cancel := context.WithCancel(cmd.Context())
+		defer cancel()
+		go api.MaintainTunnel(ctx, api.MaintainTunnelConfig{
 			TLSConfig:         tlsConfig,
 			KeepalivePeriod:   keepalivePeriod,
 			InitialPacketSize: initialPacketSize,
@@ -267,6 +270,7 @@ var httpProxyCmd = &cobra.Command{
 			ReconnectDelay:    reconnectDelay,
 			AlwaysReconnect:   alwaysReconnect,
 			UseHTTP2:          useHTTP2,
+			OnTunnelReady:     policy.tunnelReady,
 			OnConnect:         onConnect,
 			OnDisconnect:      onDisconnect,
 			HookEnv:           hookEnv,
@@ -290,16 +294,16 @@ var httpProxyCmd = &cobra.Command{
 		}
 
 		log.Printf("HTTP proxy listening on %s:%s\n", bindAddress, port)
-		return serveHTTPProxy(cmd, server)
+		return serveHTTPProxy(cmd, server, policy)
 	},
 }
 
-func serveHTTPProxy(cmd *cobra.Command, server *http.Server) error {
+func serveHTTPProxy(cmd *cobra.Command, server *http.Server, policy *gatewayPolicy) error {
 	ln, err := net.Listen("tcp", server.Addr)
 	if err != nil {
 		return err
 	}
-	defer startControl(cmd, ln.Addr())()
+	defer startProxyControl(cmd, ln.Addr(), nil, policy)()
 	return server.Serve(ln)
 }
 

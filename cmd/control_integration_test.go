@@ -115,7 +115,7 @@ func TestControlLifecycle(t *testing.T) {
 
 	first, port := start("one.json")
 	second, other := start("two.json")
-	if out, err := cli("status").CombinedOutput(); err != nil || !strings.Contains(string(out), ":"+port) || !strings.Contains(string(out), ":"+other) {
+	if out, err := cli("status").Output(); err != nil || !strings.Contains(string(out), ":"+port) || !strings.Contains(string(out), ":"+other) {
 		t.Fatalf("status with two proxies: %v: %s", err, out)
 	}
 	if out, err := cli("stop").CombinedOutput(); err == nil || !strings.Contains(string(out), "multiple") {

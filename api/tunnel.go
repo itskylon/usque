@@ -173,6 +173,8 @@ type MaintainTunnelConfig struct {
 	Reconnect       <-chan struct{}
 	AlwaysReconnect bool
 	UseHTTP2        bool
+	// OnTunnelReady runs after each successful handshake and must not block.
+	OnTunnelReady func()
 	// OnConnect is a path to an executable run after every successful tunnel
 	// connect. It is exec'd directly (no shell, no args) and runs fire-and-forget.
 	OnConnect string
@@ -328,6 +330,9 @@ func MaintainTunnel(ctx context.Context, cfg MaintainTunnelConfig) {
 		}
 
 		log.Println("Connected to MASQUE server")
+		if cfg.OnTunnelReady != nil {
+			cfg.OnTunnelReady()
+		}
 
 		if cfg.OnConnect != "" {
 			env := cloneHookEnv(cfg.HookEnv)

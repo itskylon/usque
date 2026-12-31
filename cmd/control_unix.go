@@ -25,13 +25,15 @@ import (
 // Only the running process knows its argv. Never save flags (including
 // passwords), accept a replacement command, or signal a PID from a file.
 type instance struct {
-	PID     int
-	Mode    string
-	Config  string
-	Port    int
-	Bind    string
-	Health  string `json:",omitempty"`
-	Session string `json:",omitempty"`
+	PID           int
+	BackgroundExe string `json:",omitempty"`
+	Mode          string
+	Config        string
+	Port          int
+	Bind          string
+	Health        string `json:",omitempty"`
+	Session       string `json:",omitempty"`
+	DNS           string `json:",omitempty"`
 }
 
 func controlDir() (string, error) {
@@ -56,10 +58,10 @@ func controlDir() (string, error) {
 // Called after binding the service. A read-only home must not prevent normal
 // use of the proxy (for example in an unprivileged container).
 func startControl(cmd *cobra.Command, addr net.Addr) func() {
-	return startMonitoredControl(cmd, addr, nil)
+	return startMonitoredControl(cmd, addr, nil, nil)
 }
 
-func startMonitoredControl(cmd *cobra.Command, addr net.Addr, health *healthMonitor) func() {
+func startMonitoredControl(cmd *cobra.Command, addr net.Addr, health *healthMonitor, policy *gatewayPolicy) func() {
 	path, _ := cmd.Flags().GetString("config")
 	profile, err := filepath.Abs(path)
 	if err == nil {
@@ -67,9 +69,12 @@ func startMonitoredControl(cmd *cobra.Command, addr net.Addr, health *healthMoni
 		if tcp, ok := addr.(*net.TCPAddr); ok {
 			info.Port = tcp.Port
 			info.Bind = tcp.IP.String()
+			if policy == nil && config.AppConfig.Organization != "" {
+				info.DNS = "disabled (explicit DNS override)"
+			}
 		}
 		var closeControl func()
-		closeControl, err = info.listen(cmd, health)
+		closeControl, err = info.listen(cmd, health, policy)
 		if err == nil {
 			return closeControl
 		}
@@ -78,7 +83,7 @@ func startMonitoredControl(cmd *cobra.Command, addr net.Addr, health *healthMoni
 	return func() {}
 }
 
-func (i instance) listen(cmd *cobra.Command, health *healthMonitor) (func(), error) {
+func (i instance) listen(cmd *cobra.Command, health *healthMonitor, policy *gatewayPolicy) (func(), error) {
 	dir, err := controlDir()
 	if err != nil {
 		return nil, err
@@ -86,6 +91,9 @@ func (i instance) listen(cmd *cobra.Command, health *healthMonitor) (func(), err
 	exe, err := os.Executable()
 	if err != nil {
 		return nil, err
+	}
+	if i.Mode == "socks" && managedBackground {
+		i.BackgroundExe = exe
 	}
 	// Only reclaim this process's own path after exec or PID reuse.
 	path := filepath.Join(dir, fmt.Sprintf("%d.sock", i.PID))
@@ -109,6 +117,9 @@ func (i instance) listen(cmd *cobra.Command, health *healthMonitor) (func(), err
 				defer func() { _ = conn.Close() }()
 				_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
 				snapshot := i
+				if policy != nil {
+					snapshot.DNS = policy.status()
+				}
 				if health != nil {
 					snapshot.Health, _ = health.summary.Load().(string)
 					if health.session != nil {
@@ -222,7 +233,8 @@ func newControlCommand(op string) *cobra.Command {
 		command.Short = "Open Cloudflare identity refresh for a monitored Zero Trust proxy (macOS)"
 	}
 	if op == "status" {
-		command.Short = "Show running Usque instances and their listeners"
+		command.Short = "Show running Usque instances, listeners and Gateway DNS policy status"
+		command.Flags().Bool("plain", false, "Use the original plain output (automatic when redirected)")
 	}
 	command.Flags().IntVarP(&filter.Port, "port", "p", 0, "Select by local proxy port")
 	command.Flags().IntVar(&filter.PID, "pid", 0, "Select by Usque process ID")
@@ -280,16 +292,29 @@ func controlInstance(cmd *cobra.Command, filter instance) error {
 		}
 		if cmd.Name() == "status" {
 			_ = conn.Close()
-			cmd.Printf("Running %s (PID %d", info.Mode, info.PID)
-			if info.Port != 0 {
-				cmd.Printf(", listening %s", net.JoinHostPort(info.Bind, fmt.Sprint(info.Port)))
+			out := cmd.OutOrStdout()
+			plain, _ := cmd.Flags().GetBool("plain")
+			if view, ok := terminalStatus(out, plain); ok {
+				if listed {
+					_, _ = fmt.Fprintln(out)
+				}
+				_, _ = fmt.Fprint(out, view.render(info))
+				listed = true
+				continue
 			}
-			cmd.Printf(")  %s\n", info.Config)
+			_, _ = fmt.Fprintf(out, "Running %s (PID %d", info.Mode, info.PID)
+			if info.Port != 0 {
+				_, _ = fmt.Fprintf(out, ", listening %s", net.JoinHostPort(info.Bind, fmt.Sprint(info.Port)))
+			}
+			_, _ = fmt.Fprintf(out, ")  %s\n", info.Config)
+			if info.DNS != "" {
+				_, _ = fmt.Fprintf(out, "  Gateway DNS: %s\n", info.DNS)
+			}
 			if info.Health != "" {
-				cmd.Printf("  Health: %s\n", info.Health)
+				_, _ = fmt.Fprintf(out, "  Health: %s\n", info.Health)
 			}
 			if info.Session != "" {
-				cmd.Printf("  Zero Trust: %s\n", info.Session)
+				_, _ = fmt.Fprintf(out, "  Zero Trust: %s\n", info.Session)
 			}
 			listed = true
 			continue
@@ -303,7 +328,8 @@ func controlInstance(cmd *cobra.Command, filter instance) error {
 	}
 	if cmd.Name() == "status" {
 		if !listed {
-			cmd.Println("No running Usque instance matches.")
+			_, err := fmt.Fprintln(cmd.OutOrStdout(), "No running Usque instance matches.")
+			return err
 		}
 		return nil
 	}

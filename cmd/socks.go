@@ -5,7 +5,6 @@ import (
 	"log"
 	"net"
 	"net/netip"
-	"os"
 	"time"
 
 	"github.com/Diniboy1123/usque/api"
@@ -250,11 +249,12 @@ var socksCmd = &cobra.Command{
 		}
 		defer func() { _ = tunDev.Close() }()
 
-		dial, err := gatewayDial(cmd, dnsTimeout, !tunnelIPv4, !tunnelIPv6, tunNet.DialContext)
+		policy, err := newGatewayPolicy(cmd, dnsTimeout, !tunnelIPv4, !tunnelIPv6, tunNet.DialContext)
 		if err != nil {
 			return err
 		}
 
+		dial := policy.dial()
 		var health *healthMonitor
 		var reconnect <-chan struct{}
 		if dial != nil && net.ParseIP(bindAddress).IsLoopback() && username == "" && password == "" && !insecure {
@@ -280,6 +280,7 @@ var socksCmd = &cobra.Command{
 			ReconnectDelay:    reconnectDelay,
 			AlwaysReconnect:   alwaysReconnect,
 			UseHTTP2:          useHTTP2,
+			OnTunnelReady:     policy.tunnelReady,
 			OnConnect:         onConnect,
 			OnDisconnect:      onDisconnect,
 			HookEnv:           hookEnv,
@@ -299,7 +300,7 @@ var socksCmd = &cobra.Command{
 				if health != nil {
 					go health.run(ctx, healthClient(addr.String()))
 				}
-				return startMonitoredControl(cmd, addr, health)
+				return startProxyControl(cmd, addr, health, policy)
 			},
 			Addr:       net.JoinHostPort(bindAddress, port),
 			Username:   username,
@@ -309,7 +310,7 @@ var socksCmd = &cobra.Command{
 			DialTCP:    dial,
 			DialUDP:    dial,
 			UDPTimeout: udpTimeout,
-			Logger:     log.New(internal.NewTZStampWriter(os.Stderr), "socks5: ", 0),
+			Logger:     log.New(log.Writer(), "socks5: ", 0),
 		})
 		if err != nil {
 			cmd.Printf("Failed to create SOCKS proxy: %v\n", err)

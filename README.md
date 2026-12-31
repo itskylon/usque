@@ -25,7 +25,7 @@ usque start
 usque status -p 11088
 ```
 
-看到 `Running socks` 和 `127.0.0.1:11088` 即可。
+看到 `Running` 和 `127.0.0.1:11088` 即可。
 
 ### 5. 设置 Surge 或 Clash
 
@@ -33,4 +33,4 @@ usque status -p 11088
 
 ### 6. 验证访问
 
-用浏览器打开公司 Git，确认能登录并查看项目。重启电脑后只需再执行 `usque start`。
+用浏览器打开公司 Git，确认能登录并查看项目。重启电脑后执行 `usque start`。查看日志用 `usque logs`，更新用 `usque update`，回退用 `usque rollback`。

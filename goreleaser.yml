@@ -7,9 +7,9 @@ builds:
     goarch:
       - arm64
     goarm:
-      - 5
-      - 6
-      - 7
+      - "5"
+      - "6"
+      - "7"
     env:
       - CGO_ENABLED=0
     flags:
@@ -41,9 +41,9 @@ builds:
     goarch:
       - arm
     goarm:
-      - 5
-      - 6
-      - 7
+      - "5"
+      - "6"
+      - "7"
     env:
       - CGO_ENABLED=0
     flags:
@@ -133,5 +133,8 @@ checksum:
 
 release:
   github:
-    owner: Diniboy1123
+    owner: itskylon
     name: usque
+  extra_files:
+    - glob: ./dist-mac/usque-macos-universal.zip
+    - glob: ./dist-mac/usque-macos-universal.zip.sha256

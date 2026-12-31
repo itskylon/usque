@@ -22,7 +22,7 @@ var l4SocksCmd = &cobra.Command{
 
 		addr := net.JoinHostPort(opts.bind, opts.port)
 		server, err := internal.NewSOCKS5Server(internal.SOCKS5Config{
-			OnListening: func(addr net.Addr) func() { return startControl(cmd, addr) },
+			OnListening: func(addr net.Addr) func() { return startProxyControl(cmd, addr, nil, opts.policy) },
 			Addr:        addr,
 			Username:    opts.username,
 			Password:    opts.password,

@@ -60,9 +60,14 @@ func NewTZStampWriter(w io.Writer) io.Writer {
 // from the default Google/glog-style emitter so tunnel-related lines
 // match the same prefix and stderr stream.
 func InstallDefaultLogTZStamp() {
+	InstallLogTZStamp(os.Stderr)
+}
+
+// InstallLogTZStamp keeps stdlib and gVisor records on one serialized writer.
+func InstallLogTZStamp(dst io.Writer) {
 	log.SetFlags(0)
 	log.SetPrefix("")
-	w := NewTZStampWriter(os.Stderr)
+	w := NewTZStampWriter(dst)
 	log.SetOutput(w)
 	gvisorlog.SetTarget(&gvisorlog.Writer{Next: w})
 }

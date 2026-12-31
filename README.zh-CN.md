@@ -70,15 +70,37 @@ ln -s "$PWD/config-acme.json" "$HOME/.config/usque/config.json"
 | 命令 | 用途 |
 | --- | --- |
 | `usque start` | 后台启动，读取 `~/.config/usque/config.json`，不读取当前目录的配置 |
-| `usque status` | 列出可管理的实例、进程号、监听地址和配置路径 |
+| `usque status` | 查看运行实例、监听地址、配置路径和企业 DNS 策略状态 |
 | `usque logs` | 显示最近 50 行并实时跟踪，按 Ctrl+C 退出查看，代理继续运行 |
 | `usque logs -n 10 --follow=false` | 只查看最后 10 行 |
+| `usque logs --error` | 只看错误，可与 `--dns` 或 `--warp` 组合 |
+| `usque logs --dns` / `usque logs --warp` | 只看 DNS 或隧道事件 |
+| `usque logs --plain` | 保留时间戳，关闭着色、换行和重复合并，仍遮盖常见凭据 |
 | `usque restart` | 按原参数重启，重新读取配置和企业 DNS 策略，已有连接会断开 |
 | `usque stop` | 停止代理，之后可再次执行 `usque start` |
 
 这组命令适用于 macOS 和 Linux，请用启动代理的同一系统用户运行。启动成功表示本机已监听，访问企业站点请按[验证连接](#验证连接)实测。后台日志按端口追加到用户缓存下的 `usque-control/socks-端口.log`，停止后仍可查看。
 
+终端按时间和类别显示，连续相同消息会合并。管道自动使用纯文本，`NO_COLOR=1` 仅关闭颜色。先取当前日志最后 `-n` 行再过滤，按 Ctrl+C 退出。新版后台日志每份约 10 MiB，保留 3 份历史文件。分类和脱敏按文本匹配，分享日志前仍需检查敏感内容。
+
 换端口可用 `usque start -p 11089`，用 `usque logs -p 11089` 查看对应日志。存在多个实例时，`status`、`stop` 和 `restart` 可用 `-p`、`-c` 或 `--pid` 筛选。停止和重启仅允许匹配一个实例。
+
+### macOS 更新与回退
+
+通过安装脚本安装到 `~/.local/bin/usque` 后可运行以下命令。
+
+```sh
+usque version          # 当前版本和构建信息
+usque update --check   # 仅检查正式版
+usque update           # 下载、校验、备份并更新
+usque rollback         # 与上一次备份交换，无需联网
+```
+
+更新读取 `itskylon/usque` 最新的稳定 GitHub Release。普通 main 提交不会触发更新。下载包会核对 SHA-256、macOS 本地签名完整性和版本号。项目使用临时签名，未做 Apple 开发者公证。
+
+更新和回退会短暂重启本安装启动的新版后台代理，沿用配置文件和端口，检查 SOCKS5 握手。原来启用了企业 DNS 或健康检查时，也会核对策略和站点连通性。启动或检查失败会尝试恢复旧程序和代理。手动启动的进程、其他安装和无法识别的旧实例保持不动。第一次从不支持更新的版本迁移时，重新运行安装脚本，再用 `usque restart -p 11088` 让旧后台加载新版。
+
+维护者发布时，将稳定版本标签（如 `v4.2.2`）推到 `itskylon/usque`。GitHub Actions 会测试并构建通用安装包及校验文件，再随其他平台一起发布。可在 Mac 上运行 `bash scripts/package-macos.sh dev` 在 `dist-mac/` 生成本地测试包。
 
 ### 自动健康检查与重连
 
@@ -174,9 +196,18 @@ rules:
 
 ### 企业 DNS 如何生效
 
-用浏览器登录生成的企业配置启动 `socks`、`http-proxy`、`l4-socks` 或 `l4-http-proxy` 时，Usque 会校验设备和组织，读取当前策略中的 Gateway 名称及可用地址。启动日志中可见 `Zero Trust DNS: Cloudflare Gateway`。组织修改策略后，重启代理即可重新获取。
+用浏览器登录生成的企业配置启动 `socks`、`http-proxy`、`l4-socks` 或 `l4-http-proxy` 时，Usque 会校验设备和组织，读取当前策略中的 Gateway 名称及可用地址。每 15 分钟自动刷新，隧道重连成功后也会刷新。新策略通过校验后用于后续解析，已有业务连接保持不变。
 
-- 自动模式下，DNS over HTTPS（DoH）经 WARP 发送，不改 macOS 系统 DNS。策略缺失或无效会阻止启动。目标域名查询失败时不会改用公共 DNS 重试。
+终端中的 `usque status` 会按窗口宽度分组显示。设置 `NO_COLOR=1` 可关闭颜色。使用 `usque status --plain`、管道或重定向可保留原始文本格式。
+
+运行 `usque status -p 11088` 查看 `Gateway DNS`。这里显示企业 DoH 地址、最近成功获取时间（`fetched`）和策略下发的 IP（如有）。
+
+- `active` 表示企业 DNS 策略已加载。单次查询或网站登录是否成功，仍需单独验证。
+- `stale` 表示最近刷新失败，显示失败时间并继续使用本次运行中上一次验证通过的策略。刷新成功后恢复为 `active`。
+- `disabled (explicit DNS override)` 表示启动参数手动指定了其他解析方式。
+
+自动模式下，DNS over HTTPS（DoH）经 WARP 发送，不改 macOS 系统 DNS。策略仅保留在内存中。启动时获取失败或策略无效会阻止启动。目标域名查询失败时不会改用公共 DNS 重试。
+
 - 企业 DNS 需要客户端把**域名**交给 SOCKS5 代理。如果客户端只传 IP，Usque 仍通过 WARP 连接该 IP，但不会再向企业 DNS 查询域名。
 - 显式指定 `-d` 或启用 `-l` 会覆盖自动策略。企业配置通常保持默认即可。
 

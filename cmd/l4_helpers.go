@@ -16,6 +16,7 @@ import (
 )
 
 type l4ProxyOptions struct {
+	policy            *gatewayPolicy
 	bind              string
 	port              string
 	username          string
@@ -148,6 +149,7 @@ func buildL4Proxy(cmd *cobra.Command, mode string) (l4ProxyOptions, proxyDial, e
 		Endpoint:       endpoint,
 		DNSResolver:    resolver,
 		ResolveLocally: opts.localDNS && !gateway,
+		OnTunnelReady:  func() { opts.policy.tunnelReady() },
 		OnConnect: func(target string) {
 			env := cloneHookEnv(hookEnv)
 			env["USQUE_EVENT"] = "connect"
@@ -173,14 +175,14 @@ func buildL4Proxy(cmd *cobra.Command, mode string) (l4ProxyOptions, proxyDial, e
 			return nil, fmt.Errorf("unsupported network %s", network)
 		}
 	}
-	dial, err := gatewayDial(cmd, opts.dnsTimeout, true, true, raw)
+	opts.policy, err = newGatewayPolicy(cmd, opts.dnsTimeout, true, true, raw)
 	if err != nil {
 		return opts, nil, err
 	}
-	if dial == nil {
+	if opts.policy == nil {
 		return opts, raw, nil
 	}
-	return opts, dial, nil
+	return opts, opts.policy.dial(), nil
 }
 
 func l4QUICConfig(keepalivePeriod time.Duration, initialPacketSize uint16) *quic.Config {

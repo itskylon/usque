@@ -2,34 +2,54 @@ name: Build and Release
 
 on:
   push:
-    tags:
-      - 'v*'
-  workflow_dispatch:  # Allows manual triggering
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
+  macos:
+    if: github.repository == 'itskylon/usque' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: CGO_ENABLED=0 go test ./... -count=1
+      - name: Build and verify the universal CLI
+        run: bash scripts/package-macos.sh "$GITHUB_REF_NAME"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-updater
+          path: dist-mac/usque-macos-universal.zip*
+          if-no-files-found: error
+
   release:
-    name: Build and Release
+    needs: macos
     runs-on: ubuntu-latest
     permissions:
-      contents: write  # Required for GitHub Releases
-
+      contents: write
     steps:
-      - name: Checkout Repository
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-
-      - name: Set up Go
-        uses: actions/setup-go@v5
+          persist-credentials: false
+      - uses: actions/setup-go@v5
         with:
-          go-version: 1.26.3
-
-      - name: Install GoReleaser
-        run: |
-          curl -sL https://github.com/goreleaser/goreleaser/releases/latest/download/goreleaser_Linux_x86_64.tar.gz | tar xz -C /tmp
-          sudo mv /tmp/goreleaser /usr/local/bin/
-
-      - name: Run GoReleaser
+          go-version-file: go.mod
+      - run: CGO_ENABLED=0 go test ./... -count=1
+      - uses: actions/download-artifact@v4
+        with:
+          name: macos-updater
+          path: dist-mac
+      - run: cd dist-mac && sha256sum -c usque-macos-universal.zip.sha256
+      - uses: goreleaser/goreleaser-action@v6
+        with:
+          version: '~> v2'
+          args: release --clean
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: goreleaser release --clean

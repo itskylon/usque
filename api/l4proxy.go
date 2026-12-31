@@ -32,6 +32,7 @@ type L4ProxyConfig struct {
 	Endpoint          *net.UDPAddr
 	DNSResolver       DNSResolver
 	ResolveLocally    bool
+	OnTunnelReady     func() // New shared QUIC connection, not each CONNECT stream.
 	OnConnect         func(target string)
 	OnDisconnect      func(target string)
 	ConnectTimeout    time.Duration
@@ -45,6 +46,7 @@ type L4Proxy struct {
 	endpoint          *net.UDPAddr
 	dnsResolver       DNSResolver
 	resolveLocally    bool
+	onTunnelReady     func()
 	onConnect         func(target string)
 	onDisconnect      func(target string)
 	connectTimeout    time.Duration
@@ -84,6 +86,7 @@ func NewL4Proxy(cfg L4ProxyConfig) (*L4Proxy, error) {
 		endpoint:          cfg.Endpoint,
 		dnsResolver:       cfg.DNSResolver,
 		resolveLocally:    cfg.ResolveLocally,
+		onTunnelReady:     cfg.OnTunnelReady,
 		onConnect:         cfg.OnConnect,
 		onDisconnect:      cfg.OnDisconnect,
 		connectTimeout:    cfg.ConnectTimeout,
@@ -275,6 +278,9 @@ func (p *L4Proxy) getOrCreateClientConn(ctx context.Context) (*l4HTTP3Client, er
 	}
 	p.client = newClient
 	p.connMu.Unlock()
+	if p.onTunnelReady != nil {
+		p.onTunnelReady()
+	}
 
 	return newClient, nil
 }
