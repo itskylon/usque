@@ -29,7 +29,11 @@ func useGatewayDNS(cmd *cobra.Command, organization string) bool {
 	return !local || (!f.Changed("local-dns") && !system)
 }
 
-const gatewayRefreshInterval = 15 * time.Minute
+const (
+	gatewayRefreshInterval  = 15 * time.Minute
+	gatewayFailureThreshold = 3
+	gatewayRebuildCooldown  = 15 * time.Second
+)
 
 // Publish the resolver and its status together. Only startup and then the
 // single refresh loop write snapshots. Dials never wait for the policy API.
@@ -41,13 +45,17 @@ type gatewaySnapshot struct {
 }
 
 type gatewayPolicy struct {
-	fetch      func(context.Context) (api.GatewaySettings, error)
-	raw        proxyDial
-	timeout    time.Duration
-	ipv4, ipv6 bool
-	current    atomic.Pointer[gatewaySnapshot]
-	connected  atomic.Bool
-	reconnect  chan struct{}
+	fetch       func(context.Context) (api.GatewaySettings, error)
+	raw         proxyDial
+	timeout     time.Duration
+	ipv4, ipv6  bool
+	current     atomic.Pointer[gatewaySnapshot]
+	connected   atomic.Bool
+	reconnect   chan struct{}
+	trouble     chan struct{}
+	resetTunnel func(context.Context) bool
+	lastRebuild time.Time
+	lastReset   time.Time
 }
 
 // A nil policy selects the original proxy path only for personal profiles
@@ -67,7 +75,7 @@ func newGatewayPolicy(cmd *cobra.Command, timeout time.Duration, ipv4, ipv6 bool
 			return api.GatewayDNS(ctx, id, token, team)
 		},
 		raw: raw, timeout: timeout, ipv4: ipv4, ipv6: ipv6,
-		reconnect: make(chan struct{}, 1),
+		reconnect: make(chan struct{}, 1), trouble: make(chan struct{}, 1),
 	}
 	if err := p.refresh(cmd.Context()); err != nil {
 		return nil, err
@@ -81,7 +89,15 @@ func (p *gatewayPolicy) dial() proxyDial {
 		return nil
 	}
 	return func(ctx context.Context, network, addr string) (net.Conn, error) {
-		return p.current.Load().dialer.DialContext(ctx, network, addr)
+		g := p.current.Load().dialer
+		conn, err := g.DialContext(ctx, network, addr)
+		if ctx.Err() == nil && g.TransportFailures() >= gatewayFailureThreshold && internal.IsGatewayTransportError(err) {
+			select {
+			case p.trouble <- struct{}{}:
+			default:
+			}
+		}
+		return conn, err
 	}
 }
 
@@ -125,16 +141,52 @@ func (p *gatewayPolicy) tunnelReady() {
 	}
 }
 
+// CONNECT-IP accepts requests only while a tunnel is running. A queued
+// reset during a native reconnect would tear down the replacement tunnel.
+func (p *gatewayPolicy) tunnelRequests(health *healthMonitor) <-chan struct{} {
+	if p == nil {
+		return nil
+	}
+	if health != nil {
+		p.resetTunnel = func(context.Context) bool {
+			health.reconnectMu.Lock()
+			defer health.reconnectMu.Unlock()
+			return health.requestReconnectLocked(time.Now())
+		}
+		return health.reconnect
+	}
+	requests := make(chan struct{})
+	p.resetTunnel = func(context.Context) bool {
+		select {
+		case requests <- struct{}{}:
+			return true
+		default:
+			return false
+		}
+	}
+	return requests
+}
+
 func (p *gatewayPolicy) run(ctx context.Context, interval time.Duration) {
 	timer := time.NewTimer(interval)
 	defer timer.Stop()
+	defer func() { p.current.Load().dialer.CloseIdleConnections() }()
 	for {
+		reconnected := false
 		select {
 		case <-ctx.Done():
 			return
+		case <-p.trouble:
+			// A success or a newer policy can supersede a queued alarm.
+			if p.current.Load().dialer.TransportFailures() >= gatewayFailureThreshold {
+				p.recoverDNS(ctx)
+			}
+			continue
 		case <-p.reconnect:
-			// An idle DoH connection may still belong to the lost tunnel.
-			p.current.Load().dialer.CloseIdleConnections()
+			reconnected = true
+			// Retire the entire old pool, including HTTP/2 connections that
+			// may still have outstanding requests on the previous tunnel.
+			p.replacePool()
 		case <-timer.C:
 		}
 		if err := p.refresh(ctx); err == nil {
@@ -143,6 +195,59 @@ func (p *gatewayPolicy) run(ctx context.Context, interval time.Duration) {
 			log.Printf("Zero Trust DNS refresh failed, keeping last verified Gateway: %v", err)
 		}
 		timer.Reset(interval)
+		if reconnected && p.probeFailed(ctx) {
+			p.recoverDNS(ctx)
+		}
+	}
+}
+
+// A policy refresh does not exercise DoH. Only transport failures warrant
+// recovery; never reset a tunnel over a blocked name or an HTTP denial.
+func (p *gatewayPolicy) probeFailed(ctx context.Context) bool {
+	g := p.current.Load().dialer
+	err := g.Probe(ctx)
+	if ctx.Err() != nil || len(p.reconnect) != 0 {
+		return false
+	}
+	if err != nil {
+		log.Printf("Zero Trust DNS probe failed: %v", err)
+		return internal.IsGatewayTransportError(err) && g.TransportFailures() > 0
+	}
+	log.Print("Zero Trust DNS: Gateway query succeeded")
+	return false
+}
+
+// Sole writer: replace the whole HTTP transport, including any unhealthy
+// multiplexed connection. Preserve the verified policy and its timestamps.
+func (p *gatewayPolicy) replacePool() bool {
+	next := *p.current.Load()
+	g, err := internal.NewGatewayDialer(next.settings.Host, next.settings.IPs, p.ipv4, p.ipv6, p.timeout, p.raw)
+	if err != nil {
+		log.Printf("Zero Trust DNS pool rebuild failed: %v", err)
+		return false
+	}
+	old := next.dialer
+	next.dialer = g
+	p.current.Store(&next)
+	old.CloseIdleConnections()
+	return true
+}
+
+func (p *gatewayPolicy) recoverDNS(ctx context.Context) {
+	if ctx.Err() != nil || len(p.reconnect) != 0 || time.Since(p.lastRebuild) < gatewayRebuildCooldown {
+		return
+	}
+	if !p.replacePool() {
+		return
+	}
+	p.lastRebuild = time.Now()
+	log.Print("Zero Trust DNS: rebuilt Gateway DoH connection pool, verifying resolution")
+	if !p.probeFailed(ctx) || p.resetTunnel == nil || time.Since(p.lastReset) < healthCooldown {
+		return
+	}
+	if p.resetTunnel(ctx) {
+		p.lastReset = time.Now()
+		log.Print("Zero Trust DNS: requested WARP reconnect")
 	}
 }
 

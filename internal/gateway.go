@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/netip"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/net/dns/dnsmessage"
@@ -19,12 +20,13 @@ import (
 // Both the DoH connection and the resulting application connections use the
 // original WARP dialer. Never let the resolver recursively dial through itself.
 type GatewayDialer struct {
-	dial    func(context.Context, string, string) (net.Conn, error)
-	client  *http.Client
-	url     string
-	ipv4    bool
-	ipv6    bool
-	timeout time.Duration
+	dial     func(context.Context, string, string) (net.Conn, error)
+	client   *http.Client
+	url      string
+	ipv4     bool
+	ipv6     bool
+	timeout  time.Duration
+	failures atomic.Uint64
 }
 
 func NewGatewayDialer(host string, ips []netip.Addr, ipv4, ipv6 bool, timeout time.Duration,
@@ -118,9 +120,7 @@ func (g *GatewayDialer) DialContext(ctx context.Context, network, address string
 			typ == dnsmessage.TypeAAAA && (!g.ipv6 || strings.HasSuffix(network, "4")) {
 			continue
 		}
-		queryCtx, cancel := context.WithTimeout(ctx, g.timeout)
-		ips, err := g.lookup(queryCtx, name, typ)
-		cancel()
+		ips, err := g.query(ctx, name, typ)
 		if err != nil {
 			return nil, err
 		}
@@ -139,6 +139,49 @@ func (g *GatewayDialer) DialContext(ctx context.Context, network, address string
 		return nil, dialErr
 	}
 	return nil, errors.New("no usable addresses returned by Gateway DNS")
+}
+
+// TransportFailures counts consecutive failures of this DoH pool only.
+// A negative DNS answer or HTTP rejection proves the transport responded.
+func (g *GatewayDialer) TransportFailures() uint64 { return g.failures.Load() }
+
+// Probe exercises the same TLS, policy addresses and DNS decoder as proxy
+// traffic. Never dial the returned address or use a system resolver.
+func (g *GatewayDialer) Probe(ctx context.Context) error {
+	typ := dnsmessage.TypeA
+	if !g.ipv4 {
+		typ = dnsmessage.TypeAAAA
+	}
+	ips, err := g.query(ctx, dnsmessage.MustNewName("cloudflare.com."), typ)
+	if err != nil {
+		return err
+	}
+	if len(ips) == 0 {
+		return errors.New("no usable addresses returned by Gateway DNS probe")
+	}
+	return nil
+}
+
+var errGatewayTransport = errors.New("relay to Gateway DNS: HTTPS connection failed")
+
+// IsGatewayTransportError excludes HTTP status codes and DNS policy answers.
+func IsGatewayTransportError(err error) bool {
+	return errors.Is(err, errGatewayTransport) || errors.Is(err, context.DeadlineExceeded)
+}
+
+func (g *GatewayDialer) query(ctx context.Context, name dnsmessage.Name, typ dnsmessage.Type) ([]netip.Addr, error) {
+	queryCtx, cancel := context.WithTimeout(ctx, g.timeout)
+	defer cancel()
+	ips, err := g.lookup(queryCtx, name, typ)
+	// A caller abandoning its own request says nothing about the resolver.
+	if ctx.Err() == nil {
+		if IsGatewayTransportError(err) {
+			g.failures.Add(1)
+		} else {
+			g.failures.Store(0)
+		}
+	}
+	return ips, err
 }
 
 const dnsMediaType = "application/dns-message"
@@ -162,7 +205,7 @@ func (g *GatewayDialer) lookup(ctx context.Context, name dnsmessage.Name, typ dn
 			return nil, fmt.Errorf("querying Gateway DNS: %w", ctx.Err())
 		}
 		// Transport errors may contain the tenant identifier or endpoint.
-		return nil, errors.New("relay to Gateway DNS: HTTPS connection failed")
+		return nil, errGatewayTransport
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
@@ -174,7 +217,10 @@ func (g *GatewayDialer) lookup(ctx context.Context, name dnsmessage.Name, typ dn
 	}
 	var reply dnsmessage.Message
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 65536))
-	if err != nil || len(body) > 65535 || reply.Unpack(body) != nil || !reply.Response || reply.Truncated ||
+	if err != nil {
+		return nil, errGatewayTransport
+	}
+	if len(body) > 65535 || reply.Unpack(body) != nil || !reply.Response || reply.Truncated ||
 		reply.ID != query.ID || reply.OpCode != 0 || len(reply.Questions) != 1 || reply.Questions[0] != q {
 		return nil, errors.New("invalid Gateway DNS response")
 	}

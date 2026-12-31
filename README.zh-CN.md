@@ -198,6 +198,12 @@ rules:
 
 用浏览器登录生成的企业配置启动 `socks`、`http-proxy`、`l4-socks` 或 `l4-http-proxy` 时，Usque 会校验设备和组织，读取当前策略中的 Gateway 名称及可用地址。每 15 分钟自动刷新，隧道重连成功后也会刷新。新策略通过校验后用于后续解析，已有业务连接保持不变。
 
+隧道重连后，Usque 会换掉旧的 DoH 连接池，通过企业 Gateway 查询 `cloudflare.com` 验证解析，只查 DNS，不访问该网站。用 `usque logs --dns` 查看结果，`Gateway query succeeded` 表示探测成功。
+
+- 重连探测遇到传输故障，或日常查询连续 3 次超时、HTTPS 连接失败时，Usque 会重建 DoH 连接池并复测。故障触发的重建至少间隔 15 秒。
+- 复测仍遇到传输故障才会请求重连 WARP，可能短暂中断已有连接。与站点健康检查共用 10 分钟的主动重连间隔。域名不存在、HTTP 403 和调用方取消请求不会触发 DNS 恢复。
+- 本机 SOCKS5 客户端提前关闭导致的 `broken pipe` 在格式化日志中按普通信息合并，`usque logs --error` 会过滤这类记录。上游连接错误仍会显示。
+
 终端中的 `usque status` 会按窗口宽度分组显示。设置 `NO_COLOR=1` 可关闭颜色。使用 `usque status --plain`、管道或重定向可保留原始文本格式。
 
 运行 `usque status -p 11088` 查看 `Gateway DNS`。这里显示企业 DoH 地址、最近成功获取时间（`fetched`）和策略下发的 IP（如有）。

@@ -33,11 +33,14 @@ type healthMonitor struct {
 	reconnect chan struct{}
 	summary   atomic.Value // string read concurrently by the control socket
 
-	// Written only by the monitoring loop.
-	failures      int
-	reconnects    int
+	// Shared by the site checks and Gateway DNS recovery.
+	reconnectMu   sync.Mutex
 	lastReconnect time.Time
-	lastState     string
+	reconnects    int
+
+	// Written only by the monitoring loop.
+	failures  int
+	lastState string
 }
 
 var healthLabel = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
@@ -118,6 +121,21 @@ func (h *healthMonitor) probe(ctx context.Context, client *http.Client) ([]int, 
 	return codes, signals
 }
 
+// Caller holds reconnectMu. Site checks and DNS recovery share one budget.
+func (h *healthMonitor) requestReconnectLocked(now time.Time) bool {
+	if now.Sub(h.lastReconnect) < healthCooldown {
+		return false
+	}
+	select {
+	case h.reconnect <- struct{}{}:
+		h.lastReconnect = now
+		h.reconnects++
+		return true
+	default:
+		return false
+	}
+}
+
 func (h *healthMonitor) record(now time.Time, codes []int) time.Duration {
 	up := 0
 	for _, code := range codes {
@@ -127,6 +145,7 @@ func (h *healthMonitor) record(now time.Time, codes []int) time.Duration {
 	}
 	state := "healthy"
 	next := healthInterval
+	h.reconnectMu.Lock()
 	switch up {
 	case 0:
 		state = "unreachable"
@@ -134,16 +153,11 @@ func (h *healthMonitor) record(now time.Time, codes []int) time.Duration {
 		if now.Sub(h.lastReconnect) < healthCooldown {
 			state = "unreachable, reconnect cooldown"
 		} else if h.failures == healthThreshold {
-			// No queued requests. During a native reconnect there is no
-			// active tunnel to reset, so let that recovery finish.
-			select {
-			case h.reconnect <- struct{}{}:
-				h.lastReconnect = now
-				h.reconnects++
+			if h.requestReconnectLocked(now) {
 				h.failures = 0
 				state = "reconnecting"
 				next = 15 * time.Second
-			default:
+			} else {
 				state = "waiting for tunnel"
 			}
 		}
@@ -153,8 +167,10 @@ func (h *healthMonitor) record(now time.Time, codes []int) time.Duration {
 			state = "partial"
 		}
 	}
+	reconnects := h.reconnects
+	h.reconnectMu.Unlock()
 	summary := fmt.Sprintf("%s (%d/%d reachable, consecutive failures %d/%d, reconnects %d, checked %s)",
-		state, up, len(codes), h.failures, healthThreshold, h.reconnects, now.Format("15:04:05"))
+		state, up, len(codes), h.failures, healthThreshold, reconnects, now.Format("15:04:05"))
 	h.summary.Store(summary)
 	if h.lastState != state || (up == 0 && h.failures < healthThreshold) {
 		log.Printf("SOCKS health: %s; HTTP %v (0 = no response)", summary, codes)

@@ -45,6 +45,23 @@ func TestLogDisplay(t *testing.T) {
 	}
 }
 
+func TestWarpLogSeverity(t *testing.T) {
+	for _, tc := range []struct{ message, marker string }{
+		{"Tunnel idle. Waiting for outbound activity before reconnecting...", "\x1b[34m● WARP"},
+		{"Detected outbound activity (60 bytes). Reconnecting...", "\x1b[34m● WARP"},
+		{"Tunnel connection lost: EOF. Reconnecting...", "\x1b[33m▲ WARP"},
+		{"Failed to connect tunnel: timeout", "\x1b[31m✗ WARP"},
+		{"Connected to MASQUE server", "\x1b[32m● WARP"},
+	} {
+		var out bytes.Buffer
+		d := logDisplay{out: &out, pretty: true, warp: true, view: statusView{columns: 120, color: true}}
+		d.line("2026/12/31 18:21:31 +08 " + tc.message)
+		if !strings.Contains(out.String(), tc.marker) {
+			t.Errorf("expected %q in %q", tc.marker, out.String())
+		}
+	}
+}
+
 func TestLogFilters(t *testing.T) {
 	for _, tc := range []struct {
 		dns, warp, fail bool
@@ -106,5 +123,39 @@ func TestLogRotation(t *testing.T) {
 	}
 	if _, err := os.Stat(path + ".4"); !os.IsNotExist(err) {
 		t.Fatal("unexpected fourth backup")
+	}
+}
+
+func TestLocalBrokenPipe(t *testing.T) {
+	const local = "SOCKS TCP handle from 127.0.0.1:62292 failed: write tcp 127.0.0.1:11088->127.0.0.1:62292: write: broken pipe"
+	const ipv6 = "SOCKS TCP handle from [::1]:62293 failed: write tcp [::1]:11088->[::1]:62293: write: broken pipe"
+	var out bytes.Buffer
+	d := logDisplay{out: &out, pretty: true, view: statusView{columns: 100}}
+	d.line(local)
+	d.line(ipv6)
+	d.flush()
+	if !strings.Contains(out.String(), "● SOCKS5") || !strings.Contains(out.String(), "repeated 1 more") || strings.Contains(out.String(), "✗") {
+		t.Fatalf("unexpected display: %q", out.String())
+	}
+	out.Reset()
+	d = logDisplay{out: &out, errorsOnly: true}
+	d.line(local)
+	d.line(ipv6)
+	for _, line := range []string{
+		strings.Replace(local, "->127.0.0.1", "->192.0.2.1", 1),
+		strings.ReplaceAll(local, "127.0.0.1", "192.0.2.1"),
+		"SOCKS TCP handle from 127.0.0.1:62292 failed: querying Gateway DNS: context deadline exceeded",
+		"Gateway DNS: write: broken pipe",
+	} {
+		d.line(line)
+		if out.String() != line+"\n" {
+			t.Fatalf("error filter: %q", out.String())
+		}
+		out.Reset()
+	}
+	d.errorsOnly = false
+	d.line(local)
+	if out.String() != local+"\n" {
+		t.Fatal("raw output lost the original message")
 	}
 }

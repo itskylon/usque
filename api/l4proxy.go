@@ -57,6 +57,7 @@ type L4Proxy struct {
 }
 
 type l4HTTP3Client struct {
+	created    time.Time
 	udpConn    *net.UDPConn
 	quicConn   *quic.Conn
 	clientConn *http3.ClientConn
@@ -276,6 +277,7 @@ func (p *L4Proxy) getOrCreateClientConn(ctx context.Context) (*l4HTTP3Client, er
 		closeL4HTTP3(newClient.udpConn, newClient.quicConn)
 		return current, nil
 	}
+	newClient.created = time.Now()
 	p.client = newClient
 	p.connMu.Unlock()
 	if p.onTunnelReady != nil {
@@ -283,6 +285,25 @@ func (p *L4Proxy) getOrCreateClientConn(ctx context.Context) (*l4HTTP3Client, er
 	}
 
 	return newClient, nil
+}
+
+// Reconnect replaces a shared QUIC connection after a failed DoH check.
+// Leave a newer connection created during the check alone.
+func (p *L4Proxy) Reconnect(ctx context.Context, checkStarted time.Time) error {
+	p.connMu.Lock()
+	client := p.client
+	p.connMu.Unlock()
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if client != nil && client.created.After(checkStarted) {
+		return nil
+	}
+	p.closeClientConnIfCurrent(client)
+	ctx, cancel := context.WithTimeout(ctx, p.connectTimeout)
+	defer cancel()
+	_, err := p.getOrCreateClientConn(ctx)
+	return err
 }
 
 func (p *L4Proxy) closeClientConnIfCurrent(expected *l4HTTP3Client) {

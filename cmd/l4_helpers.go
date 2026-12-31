@@ -182,6 +182,12 @@ func buildL4Proxy(cmd *cobra.Command, mode string) (l4ProxyOptions, proxyDial, e
 	if opts.policy == nil {
 		return opts, raw, nil
 	}
+	opts.policy.resetTunnel = func(ctx context.Context) bool {
+		if err := proxy.Reconnect(ctx, opts.policy.lastRebuild); err != nil && ctx.Err() == nil {
+			log.Print("L4 WARP reconnect failed, next request will retry")
+		}
+		return true
+	}
 	return opts, opts.policy.dial(), nil
 }
 

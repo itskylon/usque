@@ -261,6 +261,7 @@ var httpProxyCmd = &cobra.Command{
 		ctx, cancel := context.WithCancel(cmd.Context())
 		defer cancel()
 		go api.MaintainTunnel(ctx, api.MaintainTunnelConfig{
+			Reconnect:         policy.tunnelRequests(nil),
 			TLSConfig:         tlsConfig,
 			KeepalivePeriod:   keepalivePeriod,
 			InitialPacketSize: initialPacketSize,

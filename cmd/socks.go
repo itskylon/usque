@@ -256,21 +256,18 @@ var socksCmd = &cobra.Command{
 
 		dial := policy.dial()
 		var health *healthMonitor
-		var reconnect <-chan struct{}
 		if dial != nil && net.ParseIP(bindAddress).IsLoopback() && username == "" && password == "" && !insecure {
 			profile, _ := cmd.Flags().GetString("config")
 			health, err = loadHealth(profile, config.AppConfig.Organization)
 			if err != nil {
 				log.Printf("SOCKS health disabled: %v", err)
-			} else if health != nil {
-				reconnect = health.reconnect
 			}
 		}
 
 		ctx, cancel := context.WithCancel(cmd.Context())
 		defer cancel()
 		go api.MaintainTunnel(ctx, api.MaintainTunnelConfig{
-			Reconnect:         reconnect,
+			Reconnect:         policy.tunnelRequests(health),
 			TLSConfig:         tlsConfig,
 			KeepalivePeriod:   keepalivePeriod,
 			InitialPacketSize: initialPacketSize,

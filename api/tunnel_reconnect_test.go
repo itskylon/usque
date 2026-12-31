@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 )
 
 func TestTunnelReconnectEvent(t *testing.T) {
@@ -23,5 +24,18 @@ func TestTunnelReconnectEvent(t *testing.T) {
 	cancel()
 	if requested, err := waitTunnelEvent(ctx, nil, nil); requested || !errors.Is(err, context.Canceled) {
 		t.Fatalf("unexpected shutdown: %v %v", requested, err)
+	}
+}
+
+func TestL4ReconnectPreservesReplacementAndCanceledCheck(t *testing.T) {
+	client := &l4HTTP3Client{created: time.Now()}
+	p := &L4Proxy{client: client}
+	if err := p.Reconnect(t.Context(), client.created.Add(-time.Second)); err != nil || p.client != client {
+		t.Fatal("reset a newer QUIC connection")
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := p.Reconnect(ctx, time.Now()); !errors.Is(err, context.Canceled) || p.client != client {
+		t.Fatal("canceled check reset the QUIC connection")
 	}
 }

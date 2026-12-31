@@ -216,3 +216,151 @@ func TestGatewayRefreshSchedule(t *testing.T) {
 		}
 	})
 }
+
+// Exercise the actual HTTP transport with a failing tunnel. No public or
+// system resolver should see the test destination, even on stale policy.
+func failingGateway(t *testing.T, attempts *atomic.Int32) *gatewayPolicy {
+	t.Helper()
+	p := &gatewayPolicy{
+		ipv4: true, reconnect: make(chan struct{}, 1), trouble: make(chan struct{}, 1),
+		fetch: func(context.Context) (api.GatewaySettings, error) {
+			return api.GatewaySettings{Host: "tenant.test", IPs: []netip.Addr{netip.MustParseAddr("192.0.2.1")}}, nil
+		},
+		raw: func(_ context.Context, _, addr string) (net.Conn, error) {
+			if addr != "192.0.2.1:443" {
+				t.Errorf("unexpected dial %q", addr)
+			}
+			attempts.Add(1)
+			return nil, errors.New("simulated tunnel loss")
+		},
+	}
+	if err := p.refresh(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	p.tunnelReady()
+	return p
+}
+
+func TestGatewayRecoveryAfterTunnelReplacement(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		var attempts atomic.Int32
+		p := failingGateway(t, &attempts)
+		old := p.current.Load()
+		p.fetch = func(context.Context) (api.GatewaySettings, error) {
+			return api.GatewaySettings{}, errors.New("policy API unavailable")
+		}
+		requests := p.tunnelRequests(nil)
+		if cap(requests) != 0 || p.resetTunnel(ctx) {
+			t.Fatal("queued a reset while tunnel was down")
+		}
+		var resets atomic.Int32
+		go func() {
+			select {
+			case <-requests:
+				resets.Add(1)
+			case <-ctx.Done():
+			}
+		}()
+		go p.run(ctx, gatewayRefreshInterval)
+		synctest.Wait()
+		if attempts.Load() != 0 {
+			t.Fatal("forced traffic on first idle tunnel")
+		}
+		p.tunnelReady()
+		synctest.Wait()
+		now := p.current.Load()
+		if now.dialer == old.dialer || now.fetched != old.fetched || now.failed.IsZero() {
+			t.Fatal("recovery must replace DoH pool and retain stale policy metadata")
+		}
+		if attempts.Load() != 2 || resets.Load() != 1 {
+			t.Fatalf("want probe, fresh probe, then one tunnel reset; got %d attempts, %d resets", attempts.Load(), resets.Load())
+		}
+	})
+}
+
+func TestGatewayFailureBurstAndCooldown(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		var attempts atomic.Int32
+		p := failingGateway(t, &attempts)
+		h := &healthMonitor{reconnect: make(chan struct{}, 10)}
+		p.tunnelRequests(h)
+		dial := p.dial()
+		fail := func() {
+			if _, err := dial(ctx, "tcp", "work.test:443"); err == nil {
+				t.Error("unexpected dial success")
+			}
+		}
+		go p.run(ctx, gatewayRefreshInterval)
+		synctest.Wait()
+		old := p.current.Load()
+		fail()
+		fail()
+		synctest.Wait()
+		if p.current.Load() != old || len(h.reconnect) != 0 {
+			t.Fatal("recovered too early")
+		}
+		for range 32 {
+			go fail()
+		}
+		synctest.Wait()
+		first := p.current.Load()
+		if first.dialer == old.dialer || len(h.reconnect) != 1 {
+			t.Fatal("failed to coalesce burst into one recovery")
+		}
+		for range 3 {
+			fail()
+			h.record(time.Now(), []int{0})
+		}
+		synctest.Wait()
+		if first != p.current.Load() || len(h.reconnect) != 1 || h.lastState != "unreachable, reconnect cooldown" {
+			t.Fatal("repeated rebuild or site-based reset during cooldown")
+		}
+		time.Sleep(gatewayRebuildCooldown)
+		for range 3 {
+			fail()
+		}
+		synctest.Wait()
+		if first == p.current.Load() || len(h.reconnect) != 1 {
+			t.Fatal("DoH recovery should resume before tunnel resets")
+		}
+		time.Sleep(healthCooldown)
+		for range 3 {
+			fail()
+		}
+		synctest.Wait()
+		if len(h.reconnect) != 2 {
+			t.Fatal("reset did not resume after cooldown")
+		}
+	})
+}
+
+func TestGatewayObsoleteAlarm(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		var attempts atomic.Int32
+		p := failingGateway(t, &attempts)
+		for range 3 {
+			_, _ = p.dial()(ctx, "tcp", "work.test:443")
+		}
+		if len(p.trouble) != 1 {
+			t.Fatal("missing alarm")
+		}
+		p.fetch = func(context.Context) (api.GatewaySettings, error) {
+			return api.GatewaySettings{Host: "new.test", IPs: []netip.Addr{netip.MustParseAddr("192.0.2.2")}}, nil
+		}
+		if err := p.refresh(ctx); err != nil {
+			t.Fatal(err)
+		}
+		fresh := p.current.Load()
+		go p.run(ctx, gatewayRefreshInterval)
+		synctest.Wait()
+		if p.current.Load() != fresh || attempts.Load() != 3 {
+			t.Fatal("obsolete alarm disturbed the new policy")
+		}
+	})
+}

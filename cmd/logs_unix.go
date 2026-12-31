@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/netip"
 	"os"
 	"os/exec"
 	"regexp"
@@ -31,6 +32,21 @@ func maskLog(s string) string {
 	return logTenant.ReplaceAllString(s, "***.cloudflare-gateway.com")
 }
 
+// Only downgrade a failed reply to the same loopback SOCKS client.
+// A broken pipe writing to an upstream or a Gateway is still an error.
+func localSOCKSDisconnect(message string) bool {
+	s, ok := strings.CutPrefix(message, "SOCKS TCP handle from ")
+	if !ok {
+		return false
+	}
+	peer, write, ok := strings.Cut(s, " failed: write tcp ")
+	if !ok || !strings.HasSuffix(write, "->"+peer+": write: broken pipe") {
+		return false
+	}
+	addr, err := netip.ParseAddrPort(peer)
+	return err == nil && addr.Addr().Unmap().IsLoopback()
+}
+
 func logKind(message string) (string, bool) {
 	s := strings.ToLower(message)
 	has := func(words ...string) bool {
@@ -41,8 +57,10 @@ func logKind(message string) (string, bool) {
 		}
 		return false
 	}
-	failed := has("failed", "failure:", "error", "timed out", "timeout", "denied", "expired", "unreachable", "refused", "panic:", "fatal", "cannot ", "reset by peer")
+	failed := has("broken pipe", "deadline exceeded", "failed", "failure:", "error", "timed out", "timeout", "denied", "expired", "unreachable", "refused", "panic:", "fatal", "cannot ", "reset by peer")
 	switch {
+	case localSOCKSDisconnect(message):
+		return "SOCKS5", false
 	case has("dns", "resolved", "resolver", "doh over"):
 		return "DNS", failed
 	case has("health:"):
@@ -93,6 +111,9 @@ func (d *logDisplay) line(raw string) {
 		_, _ = fmt.Fprintln(d.out, raw)
 		return
 	}
+	if kind == "SOCKS5" && !failed && strings.HasSuffix(message, "write: broken pipe") {
+		message = "SOCKS client closed before reply (broken pipe)"
+	}
 	if message == d.last && message != "" {
 		d.repeats++
 		if d.repeats == 10 {
@@ -107,6 +128,9 @@ func (d *logDisplay) line(raw string) {
 	switch {
 	case failed:
 		code, icon = "31", "✗"
+	case strings.HasPrefix(lower, "tunnel idle. waiting for outbound activity"), strings.HasPrefix(lower, "detected outbound activity ("):
+		// Normal on-demand startup also uses the word "reconnecting".
+		code = "34"
 	case strings.Contains(lower, "reconnect"), strings.Contains(lower, "partial"), strings.Contains(lower, "warning"):
 		code, icon = "33", "▲"
 	case strings.HasPrefix(lower, "connected"), strings.Contains(lower, "healthy ("), strings.Contains(lower, "listening"), strings.Contains(lower, "cloudflare gateway"):
